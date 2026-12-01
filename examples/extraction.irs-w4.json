@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "task": "extract",
+  "languages": ["English"],
+  "extraction": {
+    "document_name": "IRS Form W-4 (Employee's Withholding Certificate)",
+    "issuer": "Internal Revenue Service (IRS)",
+    "fields": [
+      {"name": "employee_first_name", "type": "text", "description": "The employee's first name and middle initial, in Step 1(a)."},
+      {"name": "employee_last_name", "type": "text", "description": "The employee's last name, in Step 1(a)."},
+      {"name": "social_security_number", "type": "text", "description": "The employee's Social Security number, in Step 1(b). Keep the digits and dashes exactly as written."},
+      {"name": "address", "type": "text", "description": "The street address, in Step 1(a)."},
+      {"name": "city_state_zip", "type": "text", "description": "The city or town, state, and ZIP code, in Step 1(a)."},
+      {"name": "filing_status", "type": "choice", "description": "The filing status box checked in Step 1(c).", "choices": ["single_or_married_filing_separately", "married_filing_jointly_or_qualifying_surviving_spouse", "head_of_household"]},
+      {"name": "multiple_jobs_or_spouse_works", "type": "checkbox", "description": "True if the box in Step 2(c) is checked."},
+      {"name": "dependents_total_amount", "type": "number", "description": "The total amount entered on line 3, in Step 3 (Claim Dependent and Other Credits)."},
+      {"name": "extra_withholding", "type": "number", "description": "The extra withholding per pay period entered on line 4(c)."},
+      {"name": "signature_present", "type": "checkbox", "description": "True if the employee's signature is physically present in Step 5 (handwritten or stamped)."},
+      {"name": "signature_date", "type": "date", "description": "The date written next to the employee's signature, in Step 5.", "only_if": "signature_present"},
+      {"name": "employer_name_and_address", "type": "text", "description": "The employer's name and address, in the Employers Only section."},
+      {"name": "first_date_of_employment", "type": "date", "description": "The first date of employment, in the Employers Only section."},
+      {"name": "employer_identification_number", "type": "text", "description": "The Employer Identification Number (EIN), in the Employers Only section."}
+    ]
+  },
+  "model": "gemini-4-neon",
+  "thinking_level": "default",
+  "deployment": {
+    "project_id": "your-project-id",
+    "region": "us-central1",
+    "service_name": "w4-extraction",
+    "access": "iap",
+    "iap_members": ["user:you@example.com"],
+    "gemini_auth": "adc",
+    "gemini_location": "global",
+    "max_instances": 2
+  }
+}

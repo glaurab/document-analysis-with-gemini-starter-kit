@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "task": "classify",
+  "languages": ["English"],
+  "labels": {
+    "domain": "US tax and payroll documents",
+    "items": [
+      {"name": "FormW4", "description": "Employee's Withholding Certificate (IRS Form W-4). Completed by an employee when starting a job. Contains personal information, filing status checkboxes, adjustments for dependents and other income, and the employee's signature."},
+      {"name": "FormW2", "description": "Wage and Tax Statement (IRS Form W-2). Issued by an employer after the end of the year. Shows annual wages and the federal, state, Social Security and Medicare taxes withheld, in numbered boxes."},
+      {"name": "Form1040", "description": "U.S. Individual Income Tax Return (IRS Form 1040). Annual return filed by an individual. Usually spans several pages with numbered lines for income, tax, payments, the refund or amount owed, and bank details for direct deposit."},
+      {"name": "PayStub", "description": "Pay stub (earnings statement). Issued by an employer for one pay period. Shows gross pay, itemized deductions, net pay and year-to-date totals, usually with the employer name and the pay period dates."}
+    ]
+  },
+  "model": "gemini-4-hydrogen",
+  "thinking_level": "LOW",
+  "deployment": {
+    "project_id": "your-project-id",
+    "region": "us-central1",
+    "service_name": "document-classification",
+    "access": "iap",
+    "iap_members": ["user:you@example.com"],
+    "gemini_auth": "adc",
+    "gemini_location": "global",
+    "max_instances": 2
+  }
+}

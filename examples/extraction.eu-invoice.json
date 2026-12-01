@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "task": "extract",
+  "languages": ["English", "French", "German"],
+  "extraction": {
+    "document_name": "Supplier invoice",
+    "issuer": "",
+    "fields": [
+      {"name": "supplier_name", "type": "text", "description": "The legal name of the company that issued the invoice."},
+      {"name": "supplier_vat_number", "type": "text", "description": "The supplier's VAT identification number, including the country prefix (for example FR, DE or IT)."},
+      {"name": "customer_name", "type": "text", "description": "The name of the company or person the invoice is addressed to."},
+      {"name": "invoice_number", "type": "text", "description": "The unique invoice number."},
+      {"name": "invoice_date", "type": "date", "description": "The date the invoice was issued."},
+      {"name": "due_date", "type": "date", "description": "The payment due date."},
+      {"name": "currency", "type": "choice", "description": "The currency of the invoice amounts.", "choices": ["EUR", "GBP", "CHF", "USD", "other"]},
+      {"name": "total_excluding_vat", "type": "number", "description": "The total amount before VAT."},
+      {"name": "vat_amount", "type": "number", "description": "The total VAT amount."},
+      {"name": "total_including_vat", "type": "number", "description": "The total amount payable, VAT included."},
+      {"name": "reverse_charge", "type": "checkbox", "description": "True if the invoice states that the VAT reverse charge applies."},
+      {"name": "iban", "type": "text", "description": "The supplier's IBAN for payment, if printed on the invoice."}
+    ]
+  },
+  "model": "gemini-4-neon",
+  "thinking_level": "default",
+  "deployment": {
+    "project_id": "your-project-id",
+    "region": "europe-west1",
+    "service_name": "invoice-extraction",
+    "access": "iap",
+    "iap_members": ["group:finance@example.com"],
+    "gemini_auth": "adc",
+    "gemini_location": "eu",
+    "max_instances": 2
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "task": "split",
+  "languages": ["English"],
+  "labels": {
+    "domain": "UK payroll and tax documents",
+    "items": [
+      {"name": "P45", "description": "Details of employee leaving work (form P45). Given by an employer when an employee leaves. Shows the tax code, the leaving date, and total pay and tax to date in the tax year."},
+      {"name": "P60", "description": "End of Year Certificate (form P60). Given by an employer after the tax year ends on 5 April. Summarizes total pay, Income Tax and National Insurance contributions for the year."},
+      {"name": "SA100", "description": "Self Assessment tax return (form SA100). Annual return filed by an individual with HM Revenue and Customs. Spans several pages with numbered boxes for income, reliefs and personal details."},
+      {"name": "Payslip", "description": "Payslip. Issued by an employer for one pay period. Shows gross pay, deductions such as Income Tax and National Insurance, and net pay."}
+    ]
+  },
+  "model": "gemini-4-hydrogen",
+  "thinking_level": "LOW",
+  "deployment": {
+    "project_id": "your-project-id",
+    "region": "europe-west2",
+    "service_name": "document-splitting",
+    "access": "iap",
+    "iap_members": ["group:payroll@example.com"],
+    "gemini_auth": "adc",
+    "gemini_location": "eu",
+    "max_instances": 2
+  }
+}

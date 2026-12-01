@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1196" width="1000" height="1196"
+     font-family="-apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+  <!-- Architecture diagram of the package. architecture.png is this file rendered at twice its size
+       (2000 by 2392 pixels). After an edit, render it again, for example with a browser screenshot. -->
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5b6672"/>
+    </marker>
+    <style>
+      .heading { font-size: 24px; font-weight: 700; fill: #1f2933; }
+      .zone-title { font-size: 20px; font-weight: 700; fill: #1f2933; }
+      .zone-sub { font-size: 15px; fill: #5b6672; }
+      .card { fill: #ffffff; stroke: #d5dce5; stroke-width: 1.5; }
+      .card-main { fill: #ffffff; stroke: #1a73e8; stroke-width: 2.5; }
+      .title { font-size: 19px; font-weight: 700; fill: #1f2933; }
+      .kicker { font-size: 13px; font-weight: 700; fill: #1a73e8; letter-spacing: 1.2px; }
+      .body { font-size: 15.5px; fill: #3c4752; }
+      .chip { fill: #e8f0fe; }
+      .chip-alt { fill: #f6f8fb; stroke: #9bbcf3; stroke-width: 1.4; stroke-dasharray: 4 3; }
+      .chip-text { font-size: 13.5px; font-weight: 600; fill: #174ea6; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; font-weight: 600; fill: #174ea6; }
+      .line { stroke: #5b6672; stroke-width: 2; fill: none; }
+      .dash { stroke: #8a94a0; stroke-width: 2; fill: none; stroke-dasharray: 5 5; }
+      .label { font-size: 14px; font-weight: 600; fill: #3c4752; }
+      .or-text { font-size: 13px; font-weight: 600; fill: #5b6672; }
+      .tag { fill: #ffffff; stroke: #c9d3de; stroke-width: 1.5; }
+      .pill { fill: #1f2933; }
+      .pill-text { font-size: 15.5px; font-weight: 600; fill: #ffffff; }
+    </style>
+  </defs>
+
+  <rect width="1000" height="1196" fill="#ffffff"/>
+
+  <!-- Heading -->
+  <text x="952" y="50" text-anchor="end" class="heading">Document Processing with Gemini — Starter Kit</text>
+  <text x="952" y="75" text-anchor="end" class="zone-sub">A local wizard that builds and deploys one task-specific microservice on Cloud Run</text>
+
+  <!-- Zone: your machine -->
+  <rect x="24" y="100" width="952" height="332" rx="18" fill="#f6f8fb" stroke="#dde3ea" stroke-width="1.5"/>
+  <text x="952" y="136" text-anchor="end" class="zone-title">Your machine (local only)</text>
+  <text x="952" y="158" text-anchor="end" class="zone-sub">The deployment wizard: python3 wizard.py</text>
+
+  <!-- The person who deploys. Drawn after the zone so that the arrow stays visible. -->
+  <rect x="48" y="30" width="282" height="44" rx="22" class="pill"/>
+  <text x="189" y="57.5" text-anchor="middle" class="pill-text">You, or an AI coding agent</text>
+  <path d="M189 74 V170" class="line" marker-end="url(#arrow)"/>
+
+  <!-- Questionnaire -->
+  <rect x="48" y="174" width="282" height="236" rx="12" class="card"/>
+  <text x="70" y="208" class="title">Questionnaire</text>
+  <text x="70" y="233" class="body">Six steps in plain language,</text>
+  <text x="70" y="254" class="body">or an answers JSON file.</text>
+  <g>
+    <rect x="70" y="274" width="76" height="28" rx="14" class="chip"/>
+    <text x="108" y="292.5" text-anchor="middle" class="chip-text">Task</text>
+    <rect x="154" y="274" width="114" height="28" rx="14" class="chip"/>
+    <text x="211" y="292.5" text-anchor="middle" class="chip-text">Documents</text>
+    <rect x="70" y="310" width="122" height="28" rx="14" class="chip"/>
+    <text x="131" y="328.5" text-anchor="middle" class="chip-text">Microservice</text>
+    <rect x="200" y="310" width="112" height="28" rx="14" class="chip"/>
+    <text x="256" y="328.5" text-anchor="middle" class="chip-text">Deployment</text>
+    <rect x="70" y="346" width="84" height="28" rx="14" class="chip"/>
+    <text x="112" y="364.5" text-anchor="middle" class="chip-text">Review</text>
+    <rect x="162" y="346" width="84" height="28" rx="14" class="chip"/>
+    <text x="204" y="364.5" text-anchor="middle" class="chip-text">Deploy</text>
+  </g>
+  <path d="M330 292 H354" class="line" marker-end="url(#arrow)"/>
+
+  <!-- Part 1 -->
+  <rect x="358" y="174" width="282" height="236" rx="12" class="card"/>
+  <text x="380" y="200" class="kicker">PART 1</text>
+  <text x="380" y="225" class="title">Document analysis</text>
+  <text x="380" y="250" class="body">Gemini 4 Neon (via ADC)</text>
+  <text x="380" y="271" class="body">consolidates your answers</text>
+  <text x="380" y="292" class="body">into a tailored prompt and</text>
+  <text x="380" y="313" class="body">validated response schema.</text>
+  <g>
+    <rect x="380" y="332" width="88" height="26" rx="13" class="chip"/>
+    <text x="424" y="349.5" text-anchor="middle" class="mono">task.py</text>
+    <rect x="476" y="332" width="112" height="26" rx="13" class="chip"/>
+    <text x="532" y="349.5" text-anchor="middle" class="mono">prompt.txt</text>
+    <rect x="380" y="366" width="144" height="26" rx="13" class="chip"/>
+    <text x="452" y="383.5" text-anchor="middle" class="mono">parameters.json</text>
+    <rect x="532" y="366" width="88" height="26" rx="13" class="chip"/>
+    <text x="576" y="383.5" text-anchor="middle" class="mono">batch.py</text>
+  </g>
+  <path d="M640 292 H664" class="line" marker-end="url(#arrow)"/>
+
+  <!-- Part 2 -->
+  <rect x="668" y="174" width="282" height="236" rx="12" class="card"/>
+  <text x="690" y="200" class="kicker">PART 2</text>
+  <text x="690" y="225" class="title">Cloud Run deployment</text>
+  <text x="690" y="250" class="body">Builds the gcloud stage</text>
+  <text x="690" y="271" class="body">plan. You review it, then</text>
+  <text x="690" y="292" class="body">approve each stage before</text>
+  <text x="690" y="313" class="body">it runs.</text>
+  <g>
+    <rect x="690" y="332" width="106" height="26" rx="13" class="chip"/>
+    <text x="743" y="349.5" text-anchor="middle" class="chip-text">IAP or open</text>
+    <rect x="804" y="332" width="128" height="26" rx="13" class="chip"/>
+    <text x="868" y="349.5" text-anchor="middle" class="chip-text">ADC or API key</text>
+    <rect x="690" y="366" width="176" height="26" rx="13" class="chip"/>
+    <text x="778" y="383.5" text-anchor="middle" class="chip-text">Stage-by-stage approval</text>
+  </g>
+
+  <!-- Zone: your Google Cloud project -->
+  <rect x="24" y="512" width="952" height="576" rx="18" fill="#f3f8ff" stroke="#c9dcfb" stroke-width="1.5"/>
+  <text x="952" y="548" text-anchor="end" class="zone-title">Your Google Cloud project</text>
+  <text x="952" y="570" text-anchor="end" class="zone-sub">Everything runs in your own project</text>
+
+  <!-- gcloud link between the two zones -->
+  <path d="M809 410 V471 H250 V588" class="line" marker-end="url(#arrow)"/>
+  <rect x="494" y="457" width="72" height="28" rx="14" class="tag"/>
+  <text x="530" y="476" text-anchor="middle" class="label">gcloud</text>
+
+  <!-- Cloud Build -->
+  <rect x="48" y="592" width="422" height="96" rx="12" class="card"/>
+  <text x="72" y="627" class="title">Cloud Build</text>
+  <text x="72" y="653" class="body">Builds the container from the generated directory</text>
+  <path d="M250 688 V740" class="line" marker-end="url(#arrow)"/>
+  <text x="262" y="719" class="label">deploys</text>
+
+  <!-- Service account -->
+  <rect x="530" y="592" width="420" height="96" rx="12" class="card"/>
+  <text x="554" y="627" class="title">Service account</text>
+  <text x="554" y="653" class="body">Identity of the service. One role: call Gemini.</text>
+  <path d="M565 688 V742" class="dash"/>
+  <text x="577" y="719" class="label">runs as</text>
+
+  <!-- Cloud Run service -->
+  <rect x="48" y="744" width="552" height="282" rx="12" class="card-main"/>
+  <text x="72" y="774" class="kicker">THE TASK-SPECIFIC MICROSERVICE</text>
+  <text x="72" y="799" class="title">Cloud Run service (one task)</text>
+  <text x="72" y="824" class="body">Online (file or gcs_uri) and offline batch (gcs_folder).</text>
+  <text x="72" y="845" class="body">API only. Exposes one task endpoint:</text>
+  <g>
+    <rect x="72" y="860" width="234" height="32" rx="16" class="chip-alt"/>
+    <text x="189" y="880.5" text-anchor="middle" class="mono">POST /v1/ocr</text>
+    <text x="323" y="880.5" text-anchor="middle" class="or-text">or</text>
+    <rect x="340" y="860" width="236" height="32" rx="16" class="chip-alt"/>
+    <text x="458" y="880.5" text-anchor="middle" class="mono">POST /v1/extract</text>
+
+    <rect x="72" y="900" width="234" height="32" rx="16" class="chip-alt"/>
+    <text x="189" y="920.5" text-anchor="middle" class="mono">POST /v1/classify</text>
+    <text x="323" y="920.5" text-anchor="middle" class="or-text">or</text>
+    <rect x="340" y="900" width="236" height="32" rx="16" class="chip-alt"/>
+    <text x="458" y="920.5" text-anchor="middle" class="mono">POST /v1/split</text>
+  </g>
+  <text x="72" y="960" class="zone-sub">Plus GET /v1/&lt;task&gt;/batches/{job_id}, /health and /docs</text>
+  <text x="72" y="982" class="zone-sub">Scales to zero when idle. Documents are never logged.</text>
+  <text x="72" y="1004" class="zone-sub">Run the wizard again to deploy another task.</text>
+
+  <!-- Gemini 4 models -->
+  <rect x="690" y="760" width="260" height="226" rx="12" class="card"/>
+  <text x="714" y="790" class="kicker">THE MODELS</text>
+  <text x="714" y="815" class="title">Gemini 4 models</text>
+  <text x="714" y="838" class="body">on Agent Platform</text>
+  <text x="714" y="859" class="zone-sub">Online &amp; Batch Inference</text>
+  <g>
+    <rect x="714" y="876" width="102" height="30" rx="15" class="chip"/>
+    <text x="765" y="896" text-anchor="middle" class="chip-text">Carbon</text>
+    <rect x="824" y="876" width="102" height="30" rx="15" class="chip"/>
+    <text x="875" y="896" text-anchor="middle" class="chip-text">Neon</text>
+    <rect x="714" y="914" width="102" height="30" rx="15" class="chip"/>
+    <text x="765" y="934" text-anchor="middle" class="chip-text">Hydrogen</text>
+  </g>
+  <text x="690" y="1012" class="zone-sub">Authentication: ADC (online &amp;</text>
+  <text x="690" y="1032" class="zone-sub">batch), or API key (online)</text>
+
+  <!-- Service to Gemini and back -->
+  <path d="M600 834 H686" class="line" marker-end="url(#arrow)"/>
+  <text x="645" y="786" text-anchor="middle" class="label">doc / batch</text>
+  <text x="645" y="803" text-anchor="middle" class="label">+ prompt</text>
+  <text x="645" y="820" text-anchor="middle" class="label">+ schema</text>
+  <path d="M690 912 H604" class="line" marker-end="url(#arrow)"/>
+  <text x="645" y="934" text-anchor="middle" class="label">JSON, text</text>
+  <text x="645" y="951" text-anchor="middle" class="label">or batch job</text>
+
+  <!-- Callers -->
+  <path d="M324 1122 V1030" class="line" marker-end="url(#arrow)"/>
+  <rect x="200" y="1072" width="248" height="28" rx="14" class="tag"/>
+  <text x="324" y="1091" text-anchor="middle" class="label">IAP sign-in, or open access</text>
+  <rect x="173" y="1122" width="302" height="44" rx="22" class="pill"/>
+  <text x="324" y="1149.5" text-anchor="middle" class="pill-text">Applications and /docs</text>
+</svg>

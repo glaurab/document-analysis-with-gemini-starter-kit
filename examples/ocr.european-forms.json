@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "task": "ocr",
+  "languages": ["English", "French", "German"],
+  "model": "gemini-4-neon",
+  "thinking_level": "HIGH",
+  "deployment": {
+    "project_id": "your-project-id",
+    "region": "europe-west1",
+    "service_name": "document-ocr",
+    "access": "iap",
+    "iap_members": ["group:operations@example.com"],
+    "gemini_auth": "adc",
+    "gemini_location": "eu",
+    "max_instances": 2
+  }
+}
