@@ -67,6 +67,34 @@ class FakeModels:
         return iter(self.chunks)
 
 
+class FakeDecisions:
+    """Records Decisions API calls and returns calibrated probabilities."""
+
+    def __init__(self):
+        self.calls = []
+        self.response = SimpleNamespace(
+            prompt_feedback=None,
+            answers={
+                "document_type": SimpleNamespace(
+                    choice="FormW2",
+                    confidence=0.96,
+                    probabilities={"FormW4": 0.02, "FormW2": 0.96, "Unknown": 0.02},
+                )
+            },
+            usage=SimpleNamespace(
+                total_input_tokens=150, total_output_tokens=0,
+                total_thought_tokens=0, total_tokens=150,
+            ),
+        )
+        self.error = None
+
+    def create(self, *, model, input, questions):
+        self.calls.append(SimpleNamespace(model=model, input=input, questions=questions))
+        if self.error:
+            raise self.error
+        return self.response
+
+
 class FakeBatches:
     """Records batch job submissions/status checks without calling Vertex AI / Agent Platform."""
 
@@ -156,11 +184,11 @@ class FakeStorage:
 
 @unittest.skipUnless(DEPENDENCIES, "microservice dependencies are not installed")
 class MicroserviceTest(unittest.TestCase):
-    def load(self, task_key, **overrides):
+    def load(self, task_key, example_name=None, **overrides):
         """Generates a microservice for one task and imports it cleanly."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        answers = example_answers(task_key)
+        answers = example_answers(task_key, name=example_name)
         answers.update(overrides)
         source = generator.write_service(answers, Path(tmp.name))
 
@@ -181,13 +209,14 @@ class MicroserviceTest(unittest.TestCase):
         import task
 
         models = FakeModels()
+        decisions = FakeDecisions()
         batches = FakeBatches()
         storage = FakeStorage()
-        gemini._client = SimpleNamespace(models=models, batches=batches)
+        gemini._client = SimpleNamespace(models=models, decisions=decisions, batches=batches)
         batch._storage_client = storage
         return SimpleNamespace(
             source=source, main=main, gemini=gemini, batch=batch, task=task,
-            models=models, batches=batches, storage=storage,
+            models=models, decisions=decisions, batches=batches, storage=storage,
             client=TestClient(main.app),
             prompt=(source / "prompt.txt").read_text(encoding="utf-8").strip(),
             parameters=json.loads((source / "parameters.json").read_text(encoding="utf-8")),
@@ -282,13 +311,13 @@ class MicroserviceTest(unittest.TestCase):
         response = svc.client.post("/v1/classify", files={"file": ("w2.pdf", PDF)})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
-            "task": "classify", "model": "gemini-4-hydrogen",
+            "task": "classify", "model": "gemini-helium",
             "result": {"document_type": "FormW2"},
             "usage": {"prompt_tokens": 100, "output_tokens": 20, "thinking_tokens": 5,
                       "total_tokens": 125},
         })
         call = svc.models.calls[0]
-        self.assertEqual((call.kind, call.model), ("unary", "gemini-4-hydrogen"))
+        self.assertEqual((call.kind, call.model), ("unary", "gemini-helium"))
         self.assertEqual(call.config.response_mime_type, "application/json")
         self.assertEqual(call.config.response_schema, svc.parameters["response_schema"])
         self.assertEqual(getattr(call.config.thinking_config.thinking_level, "name",
@@ -300,6 +329,44 @@ class MicroserviceTest(unittest.TestCase):
         self.assertEqual(document.inline_data.mime_type, "application/pdf")
         self.assertEqual(document.inline_data.data, PDF)
         self.assertEqual(instructions.text, "Classify strictly.")
+
+    def test_classification_decisions_api_endpoint(self):
+        svc = self.load("classify", example_name="classification.us-tax-decisions.json")
+        paths = set(svc.client.get("/openapi.json").json()["paths"])
+        self.assertEqual(paths, {"/health", "/v1/classify"})
+        self.assertEqual(svc.client.get("/").json()["api"], "decisions")
+
+        # Online upload (PDF)
+        res = svc.client.post("/v1/classify", files={"file": ("w2.pdf", PDF)})
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["model"], "gemini-decision-2")
+        self.assertEqual(body["result"]["document_type"], "FormW2")
+        self.assertAlmostEqual(body["result"]["confidence"], 0.96)
+        self.assertEqual(body["usage"]["output_tokens"], 0)
+        call = svc.decisions.calls[0]
+        self.assertEqual(call.model, "gemini-decision-2")
+        self.assertEqual(call.input[0]["type"], "document")
+        self.assertEqual(call.questions["document_type"]["type"], "choice")
+
+        # Online GCS URI (PNG)
+        res_gcs = svc.client.post("/v1/classify", data={"gcs_uri": "gs://my-bucket/scan.png"})
+        self.assertEqual(res_gcs.status_code, 200)
+        self.assertEqual(svc.decisions.calls[1].input, [{
+            "type": "image", "uri": "gs://my-bucket/scan.png", "mime_type": "image/png",
+        }])
+
+        # Offline batch is refused with 400
+        batch_res = svc.client.post("/v1/classify", data={"gcs_folder": "gs://my-bucket/in/"})
+        self.assertEqual(batch_res.status_code, 400)
+        self.assertIn("Decisions API", batch_res.json()["detail"])
+
+        # Safety block maps to 502
+        svc.decisions.response = SimpleNamespace(
+            prompt_feedback=SimpleNamespace(block_reason="safety"),
+            answers={}, usage=None,
+        )
+        self.assertEqual(svc.client.post("/v1/classify", files={"file": ("a.pdf", PDF)}).status_code, 502)
 
     def test_classification_maps_an_unexpected_label_to_unknown(self):
         svc = self.load("classify")

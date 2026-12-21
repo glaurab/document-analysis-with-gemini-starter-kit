@@ -29,7 +29,6 @@ from typing import Any, Dict, Optional
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
-from google.genai import errors as genai_errors
 
 import batch
 import gemini
@@ -42,6 +41,8 @@ HERE = Path(__file__).resolve().parent
 PROMPT = (HERE / "prompt.txt").read_text(encoding="utf-8").strip()
 PARAMETERS: Dict[str, Any] = json.loads((HERE / "parameters.json").read_text(encoding="utf-8"))
 TASK, ROUTE, MODEL = PARAMETERS["task"], PARAMETERS["route"], PARAMETERS["model"]
+API = PARAMETERS.get("api", "generate_content")
+SUPPORTS_BATCH = API != "decisions"
 BATCH_STATUS_ROUTE = ROUTE + "/batches/{job_id}"
 if not PROMPT:
     raise RuntimeError("prompt.txt is empty. The service needs its instructions.")
@@ -124,10 +125,15 @@ def load_document(file: Optional[UploadFile], gcs_uri: Optional[str], mime_type:
                                        "Pass mime_type if the path has no extension." % SUPPORTED_NAMES)
         return gemini.document_part(kind, gcs_uri=uri)
     if not has_file:
-        raise HTTPException(status_code=400,
-                            detail="Send one input: the form field 'file' (upload one document), "
-                                   "'gcs_uri' (one Cloud Storage file), or 'gcs_folder' "
-                                   "(a Cloud Storage folder for offline batch processing).")
+        hint = (
+            "Send one input: the form field 'file' (upload one document) or "
+            "'gcs_uri' (one Cloud Storage file)."
+            if not SUPPORTS_BATCH else
+            "Send one input: the form field 'file' (upload one document), "
+            "'gcs_uri' (one Cloud Storage file), or 'gcs_folder' "
+            "(a Cloud Storage folder for offline batch processing)."
+        )
+        raise HTTPException(status_code=400, detail=hint)
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
     if not data:
         raise HTTPException(status_code=400, detail="The uploaded file is empty.")
@@ -161,25 +167,27 @@ def _handle_batch_error(error: Exception) -> None:
 @app.get("/", include_in_schema=False)
 def describe() -> Dict[str, Any]:
     """What this service does, for someone who opens its address."""
-    return {
+    inputs: Dict[str, Any] = {"online_single_document": ["file", "gcs_uri"]}
+    payload: Dict[str, Any] = {
         "service": PARAMETERS["service"],
         "task": TASK,
+        "api": API,
         "summary": PARAMETERS["summary"],
         "endpoint": "POST " + ROUTE,
-        "batch_status_endpoint": "GET " + BATCH_STATUS_ROUTE,
-        "inputs": {
-            "online_single_document": ["file", "gcs_uri"],
-            "offline_batch_folder": ["gcs_folder", "output_gcs_uri (optional)"],
-        },
+        "inputs": inputs,
         "health": "/health",
         "api_reference": "/docs",
     }
+    if SUPPORTS_BATCH:
+        inputs["offline_batch_folder"] = ["gcs_folder", "output_gcs_uri (optional)"]
+        payload["batch_status_endpoint"] = "GET " + BATCH_STATUS_ROUTE
+    return payload
 
 
 @app.get("/health", summary="Health check")
 def health() -> Dict[str, Any]:
     return {"status": "ok", "service": PARAMETERS["service"], "task": TASK,
-            "endpoint": "POST " + ROUTE, "model": MODEL}
+            "api": API, "endpoint": "POST " + ROUTE, "model": MODEL}
 
 
 @app.post(ROUTE, summary=PARAMETERS["title"], description=PARAMETERS["summary"],
@@ -234,18 +242,26 @@ def run_task(
 
     started = time.monotonic()
     if folder:
+        if not SUPPORTS_BATCH:
+            raise HTTPException(
+                status_code=400,
+                detail="Offline batch processing (gcs_folder) is not supported with the Decisions "
+                       "API (gemini-decision-2). Send a single document via 'file' or 'gcs_uri', "
+                       "or redeploy with Gemini Helium, Neon, or Carbon.",
+            )
         try:
             job = batch.submit_batch(folder, out_uri or None, PROMPT, PARAMETERS, SUPPORTED_TYPES)
         except (batch.BatchInputError, batch.BatchPermissionError,
                 batch.BatchNotFoundError, batch.BatchUpstreamError) as error:
             _handle_batch_error(error)
-        except genai_errors.APIError as error:
+        except gemini.UPSTREAM_API_ERRORS as error:
+            code, status, message = gemini.api_error_info(error)
             log.warning("gemini_batch_error task=%s model=%s code=%s status=%s message=%s",
-                        TASK, MODEL, error.code, error.status, error.message)
+                        TASK, MODEL, code, status, message)
             raise HTTPException(
-                status_code=429 if error.code == 429 else 502,
+                status_code=429 if code == 429 else 502,
                 detail="The Gemini batch request failed (%s %s). See the service logs for details."
-                       % (error.code, error.status))
+                       % (code, status))
         log.info("mode=batch task=%s model=%s documents=%d skipped=%d job_id=%s seconds=%.1f",
                  TASK, MODEL, job["document_count"], job["skipped_count"],
                  job["job_id"], time.monotonic() - started)
@@ -255,14 +271,15 @@ def run_task(
     document = load_document(file, uri, mime_type)
     try:
         result, usage = task.run(document, PROMPT, PARAMETERS)
-    except genai_errors.APIError as error:
+    except gemini.UPSTREAM_API_ERRORS as error:
         # Details stay in the logs. Callers only learn the upstream status.
+        code, status, message = gemini.api_error_info(error)
         log.warning("gemini_error task=%s model=%s code=%s status=%s message=%s",
-                    TASK, MODEL, error.code, error.status, error.message)
+                    TASK, MODEL, code, status, message)
         raise HTTPException(
-            status_code=429 if error.code == 429 else 502,
+            status_code=429 if code == 429 else 502,
             detail="The Gemini request failed (%s %s). See the service logs for details."
-                   % (error.code, error.status))
+                   % (code, status))
     except gemini.TaskError as error:
         log.warning("task_error task=%s model=%s error=%s", TASK, MODEL, error)
         raise HTTPException(status_code=502, detail=str(error))
@@ -272,7 +289,6 @@ def run_task(
     return {"task": TASK, "model": MODEL, "result": result, "usage": usage}
 
 
-@app.get(BATCH_STATUS_ROUTE, summary="%s batch job status" % PARAMETERS["title"])
 def batch_status(
     job_id: str,
     include_results: bool = Query(
@@ -288,11 +304,21 @@ def batch_status(
     except (batch.BatchInputError, batch.BatchPermissionError,
             batch.BatchNotFoundError, batch.BatchUpstreamError) as error:
         _handle_batch_error(error)
-    except genai_errors.APIError as error:
+    except gemini.UPSTREAM_API_ERRORS as error:
+        code, status, message = gemini.api_error_info(error)
         log.warning("gemini_batch_error task=%s model=%s code=%s status=%s message=%s",
-                    TASK, MODEL, error.code, error.status, error.message)
-        status_code = 404 if error.code == 404 else (429 if error.code == 429 else 502)
+                    TASK, MODEL, code, status, message)
+        status_code = 404 if code == 404 else (429 if code == 429 else 502)
         raise HTTPException(
             status_code=status_code,
             detail="The Gemini batch status request failed (%s %s). See the service logs for details."
-                   % (error.code, error.status))
+                   % (code, status))
+
+
+if SUPPORTS_BATCH:
+    app.add_api_route(
+        BATCH_STATUS_ROUTE,
+        batch_status,
+        methods=["GET"],
+        summary="%s batch job status" % PARAMETERS["title"],
+    )

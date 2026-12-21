@@ -11,7 +11,7 @@
       {"name": "PayStub", "description": "Pay stub (earnings statement). Issued by an employer for one pay period. Shows gross pay, itemized deductions, net pay and year-to-date totals, usually with the employer name and the pay period dates."}
     ]
   },
-  "model": "gemini-4-hydrogen",
+  "model": "gemini-helium",
   "thinking_level": "LOW",
   "deployment": {
     "project_id": "your-project-id",

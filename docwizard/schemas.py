@@ -13,12 +13,19 @@ from typing import Any, Dict, List, Optional
 from . import catalog
 
 
+UNKNOWN_CRITERIA_DESCRIPTION = (
+    "The document does not clearly match any of the other categories, is blank, or is illegible."
+)
+
+
 def build_schema(answers: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """The response schema of the task. OCR returns text and has none."""
+    """The response schema of the task. OCR and Decisions API classification have none."""
     task = answers["task"]
     if task == "extract":
         return build_extraction_schema(answers["extraction"])
     if task == "classify":
+        if catalog.is_decisions_model(answers.get("model", "")):
+            return None
         return build_classification_schema(answers["labels"])
     if task == "split":
         return build_splitting_schema(answers["labels"])
@@ -59,6 +66,13 @@ def build_extraction_schema(extraction: Dict[str, Any]) -> Dict[str, Any]:
 
 def label_enum(labels: Dict[str, Any]) -> List[str]:
     return [item["name"] for item in labels["items"]] + [catalog.UNKNOWN_LABEL]
+
+
+def build_decision_criteria(labels: Dict[str, Any]) -> Dict[str, str]:
+    """Option ID -> description map for a Decisions API choice question."""
+    criteria = {item["name"]: item["description"] for item in labels["items"]}
+    criteria[catalog.UNKNOWN_LABEL] = UNKNOWN_CRITERIA_DESCRIPTION
+    return criteria
 
 
 def build_classification_schema(labels: Dict[str, Any]) -> Dict[str, Any]:

@@ -25,7 +25,7 @@ Ask a project administrator to grant you these predefined roles on the project.
 | Cloud Run Admin (`roles/run.admin`) | Set who can call the microservice: IAP, or everyone. | 6 `deploy`, 7 `iap` |
 | IAP Policy Admin (`roles/iap.admin`) | Allow users through IAP. **Only if you choose IAP.** | 7 `iap` |
 | Secret Manager Admin (`roles/secretmanager.admin`) | Store the Gemini API key. **Only if you choose an API key.** | 4 `api_key` |
-| Agent Platform User (`roles/aiplatform.user`) | Call Gemini 4 Neon locally via ADC (`gcloud auth application-default login`) after step 2 to consolidate your prompt and schema. | Step 2 → 3 (local) |
+| Agent Platform User (`roles/aiplatform.user`) | Call Gemini Neon locally via ADC (`gcloud auth application-default login`) after step 2 to consolidate your prompt and schema. | Step 2 → 3 (local) |
 
 Stage 1 (`preflight`) and stage 8 (`verify`) only read the project and the service. The roles above include those permissions.
 
@@ -89,13 +89,15 @@ Notes:
 IAP has one more requirement. For a project that is not part of a Google Cloud organization, or for users outside your organization, you must first configure OAuth for IAP in the console.
 See [Configure IAP for Cloud Run](https://cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run).
 
-## 4. Access to the Gemini 4 models
+## 4. Access to the Gemini models
 
-Each microservice calls the Gemini 4 model selected in step 3. Your project must be allowed to use it.
-Gemini 4 Carbon is limited to verified enterprise customers.
+Each microservice calls the model selected in step 3 (`gemini-4-carbon`, `gemini-4-neon`, `gemini-helium`, or `gemini-decision-2` for classification via the Decisions API). Your project must be allowed to use it.
+Gemini Carbon is limited to verified enterprise customers.
+Gemini Helium is available on the `global` and `us` locations (`eu` is not supported).
+Gemini Decision 2 (`gemini-decision-2`, Preview) uses the Decisions API with ADC (`roles/aiplatform.user`) and is not available on projects enforcing ITAR or IL5 compliance constraints.
 
 When the project lacks access, the microservice answers `502` and its Cloud Run logs show the reason, for example `403 PERMISSION_DENIED` or `404 NOT_FOUND`.
-Select another Gemini 4 model in step 3 and deploy again.
+Select another model or location in step 3/4 and deploy again.
 
 ## 5. Remove what was created
 
@@ -139,4 +141,6 @@ gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
     --role="roles/storage.objectUser"
 ```
 
-If you specify a separate output bucket via `output_gcs_uri`, grant `roles/storage.objectUser` on that output bucket as well. For cross-project buckets or buckets with restricted IAM, ensure the [AI Platform Service Agent](https://cloud.google.com/iam/docs/service-agents#ai-platform-service-agent) (`service-PROJECT_NUMBER@gcp-sa-aiplatform.iam.gserviceaccount.com`) can read input objects and write batch outputs to the destination bucket. Offline batch mode also requires **Application Default Credentials (`adc`)** (not Express Mode API keys).
+If you specify a separate output bucket via `output_gcs_uri`, grant `roles/storage.objectUser` on that output bucket as well. For cross-project buckets or buckets with restricted IAM, ensure the [AI Platform Service Agent](https://cloud.google.com/iam/docs/service-agents#ai-platform-service-agent) (`service-PROJECT_NUMBER@gcp-sa-aiplatform.iam.gserviceaccount.com`) can read input objects and write batch outputs to the destination bucket. Offline batch mode also requires **Application Default Credentials (`adc`)** (not Express Mode API keys) and Gemini Helium, Neon, or Carbon (not `gemini-decision-2`).
+
+For **Decisions API (`gemini-decision-2`)** classification microservices using `gcs_uri`, the calling service account requires `storage.objects.get` (included in `roles/storage.objectViewer`), and when using the `us` or `eu` endpoint, `gs://` URIs must reference buckets within that multi-region's location boundary.

@@ -11,7 +11,7 @@
       {"name": "Payslip", "description": "Payslip. Issued by an employer for one pay period. Shows gross pay, deductions such as Income Tax and National Insurance, and net pay."}
     ]
   },
-  "model": "gemini-4-hydrogen",
+  "model": "gemini-helium",
   "thinking_level": "LOW",
   "deployment": {
     "project_id": "your-project-id",
@@ -20,7 +20,7 @@
     "access": "iap",
     "iap_members": ["group:payroll@example.com"],
     "gemini_auth": "adc",
-    "gemini_location": "eu",
+    "gemini_location": "global",
     "max_instances": 2
   }
 }

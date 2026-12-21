@@ -7,7 +7,7 @@
 The plan and deploy commands need no browser. They exist for automation and
 for AI coding agents. When an answers file supplies natural-language `documents`
 without a pre-built prompt/schema (or when `--synthesize` is passed), the CLI
-calls Gemini 4 Neon via local ADC to consolidate them first.
+calls Gemini Neon via local ADC to consolidate them first.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--answers", type=Path, required=True, help="Answers file (JSON).")
     plan.add_argument("--json", action="store_true", help="Print the plan as JSON.")
     plan.add_argument("--synthesize", action="store_true",
-                      help="Consolidate prompt and schema with Gemini 4 Neon via local ADC.")
+                      help="Consolidate prompt and schema with Gemini Neon via local ADC.")
     add_build_dir(plan)
 
     deploy = commands.add_parser("deploy", help="Run the plan from an answers file.")
@@ -60,7 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     deploy.add_argument("--dry-run", action="store_true",
                         help="Print every command without running anything.")
     deploy.add_argument("--synthesize", action="store_true",
-                        help="Consolidate prompt and schema with Gemini 4 Neon via local ADC.")
+                        help="Consolidate prompt and schema with Gemini Neon via local ADC.")
     deploy.add_argument("--skip", action="append", default=[], metavar="STAGE",
                         help="Skip a stage by its key. Repeat to skip several.")
     add_build_dir(deploy)
@@ -68,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def load_answers(path: Path, force_synthesize: bool = False) -> Dict[str, Any]:
-    """Reads, optionally consolidates via Gemini 4 Neon, and validates an answers file."""
+    """Reads, optionally consolidates via Gemini Neon, and validates an answers file."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except OSError as error:
@@ -136,7 +136,10 @@ def command_plan(args: argparse.Namespace) -> int:
     for label, value in plan_mod.summarize(answers):
         print("  %-24s %s" % (label, value))
     print("  %-24s %s" % ("Microservice directory", source))
-    print("\nPrompt  [%s]" % (source / "prompt.txt"))
+    decisions = (answers.get("task") == "classify"
+                 and catalog.is_decisions_model(answers.get("model", "")))
+    heading = "Decision instructions" if decisions else "Prompt"
+    print("\n%s  [%s]" % (heading, source / "prompt.txt"))
     print(_indent(generator.effective_prompt(answers), "     | "))
     print("\nStages")
     for number, stage in enumerate(stages, start=1):

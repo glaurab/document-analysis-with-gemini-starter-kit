@@ -76,6 +76,9 @@ def service_summary(answers: Dict[str, Any]) -> str:
 def build_parameters(answers: Dict[str, Any]) -> Dict[str, Any]:
     """The content of parameters.json."""
     task = catalog.get_task(answers["task"])
+    model_id = answers["model"]
+    api = catalog.model_api(model_id)
+    decisions = task.key == "classify" and api == catalog.API_DECISIONS
     level = answers["thinking_level"]
     parameters: Dict[str, Any] = {
         "service": answers["deployment"]["service_name"],
@@ -84,12 +87,15 @@ def build_parameters(answers: Dict[str, Any]) -> Dict[str, Any]:
         "summary": service_summary(answers),
         "route": task.route,
         "languages": answers["languages"],
-        "model": answers["model"],
-        # null keeps the model's own thinking level.
-        "thinking_level": None if level == catalog.THINKING_DEFAULT else level,
+        "api": api,
+        "model": model_id,
+        # null keeps the model's own thinking level (Decisions API does not use thinking).
+        "thinking_level": None if (decisions or level == catalog.THINKING_DEFAULT) else level,
     }
     if task.key == "ocr":
         parameters["max_output_tokens"] = catalog.OCR_MAX_OUTPUT_TOKENS
+    elif decisions:
+        parameters["decision_criteria"] = schemas.build_decision_criteria(answers["labels"])
     else:
         parameters["response_schema"] = schemas.build_schema(answers)
     if task.key == "extract":
@@ -105,16 +111,22 @@ def build_parameters(answers: Dict[str, Any]) -> Dict[str, Any]:
 def describe(answers: Dict[str, Any]) -> Dict[str, Any]:
     """The definition as the review step and `plan --json` show it."""
     task = catalog.get_task(answers["task"])
-    return {
+    model_id = answers["model"]
+    api = catalog.model_api(model_id)
+    info: Dict[str, Any] = {
         "task": task.key,
         "title": task.title,
         "endpoint": "POST " + task.route,
-        "model": answers["model"],
+        "api": api,
+        "model": model_id,
         "thinking_level": answers["thinking_level"],
         "prompt_source": prompt_source(answers),
         "prompt": effective_prompt(answers),
         "response_schema": schemas.build_schema(answers),
     }
+    if task.key == "classify" and api == catalog.API_DECISIONS:
+        info["decision_criteria"] = schemas.build_decision_criteria(answers["labels"])
+    return info
 
 
 # --------------------------------------------------------------------------- #
@@ -124,8 +136,20 @@ def describe(answers: Dict[str, Any]) -> Dict[str, Any]:
 def service_files(answers: Dict[str, Any]) -> List[Tuple[str, str]]:
     """The files of the generated microservice, with the role of each."""
     task = catalog.get_task(answers["task"])
+    decisions = task.key == "classify" and catalog.is_decisions_model(answers.get("model", ""))
     # "OCR" keeps its capitals. Other titles read as part of the sentence.
     name = task.title if task.title.isupper() else task.title.lower()
+    if decisions:
+        return [
+            ("task.py", "The Decisions API request and result validation for classification."),
+            ("batch.py", "Cloud Storage MIME helpers (offline batch applies to Gemini Helium, Neon, and Carbon)."),
+            ("prompt.txt", "The decision instructions shown in step 3."),
+            ("parameters.json", "The endpoint, the model, the API mode and the decision criteria."),
+            ("main.py", "The HTTP API: POST %s (online: file or gcs_uri), GET /health and GET /docs."
+                        % task.route),
+            ("gemini.py", "The connection to Gemini."),
+            ("Dockerfile, requirements.txt", "The container recipe and its dependencies."),
+        ]
     return [
         ("task.py", "The Gemini request and result validation for %s." % name),
         ("batch.py", "Offline Gemini Batch Inference for a Cloud Storage folder."),

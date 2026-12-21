@@ -105,8 +105,8 @@ def layout_open(title: str, current: str) -> str:
         "<aside class=\"rail\">\n"
         "<div class=\"rail-top\">\n"
         "<header class=\"brand-block\">"
-        "<span class=\"brand-badge\">Gemini 4</span>"
-        "<div class=\"brand\">Document processing with Gemini 4 (Hydrogen, Neon, Carbon)</div>"
+        "<span class=\"brand-badge\">Gemini</span>"
+        "<div class=\"brand\">Document processing with Gemini (Helium, Neon, Carbon &amp; Decision 2)</div>"
         "<div class=\"tagline\">Deployment wizard for one document microservice</div>"
         "</header>\n"
         "<nav aria-label=\"Progress\"><div class=\"parts\">%s</div></nav>\n"
@@ -199,10 +199,43 @@ def _rows(pairs: List[tuple]) -> str:
 # --------------------------------------------------------------------------- #
 
 def render_task(view: View) -> str:
-    options = "".join(
-        _option("radio", "task-" + task.key, "task", task.key, task.key == view.answers["task"],
-                task.title, esc(task.summary), required=True)
-        for task in catalog.TASKS)
+    decisions_selected = (
+        view.answers["task"] == "classify"
+        and catalog.is_decisions_model(view.answers.get("model", ""))
+    )
+    options_parts = []
+    for task in catalog.TASKS:
+        options_parts.append(
+            _option("radio", "task-" + task.key, "task", task.key, task.key == view.answers["task"],
+                    task.title, esc(task.summary), required=True)
+        )
+        if task.key == "classify":
+            options_parts.append(
+                "<div class=\"nested only-classify\"><fieldset>"
+                "<legend class=\"visually-hidden\">Classification processing API</legend>"
+                "<p class=\"hint\">Choose which processing engine handles classification. "
+                "Gemini Neon uses this choice in the next step to generate either a "
+                "structured prompt or a Decisions API call.</p>"
+                + _option(
+                    "radio", "classify-api-generate", "classify_api", catalog.API_GENERATE_CONTENT,
+                    not decisions_selected,
+                    "Gemini Helium, Neon, or Carbon (GenerateContent API — recommended)",
+                    "Generates a tailored classification prompt and JSON "
+                    "<code>response_schema</code>. Supports thinking levels, ADC or API key, and "
+                    "online + offline batch (<code>gcs_folder</code>).",
+                )
+                + _option(
+                    "radio", "classify-api-decisions", "classify_api", catalog.API_DECISIONS,
+                    decisions_selected,
+                    "Decisions API with Gemini Decision 2 (Preview)",
+                    "Evaluates categories as a single-pass <code>choice</code> question with zero "
+                    "output tokens, calibrated probabilities and confidence scores. Gemini Neon "
+                    "generates concise decision <code>instructions</code> and per-label "
+                    "<code>criteria</code> instead of a JSON prompt (online mode with ADC).",
+                )
+                + "</fieldset></div>"
+            )
+    options = "".join(options_parts)
     body = (
         "<h1>Which document analysis do you want to deploy?</h1>"
         "<p class=\"lead\">This wizard runs on your machine. It defines one microservice, "
@@ -260,7 +293,7 @@ _BRIEF_COPY = {
         "desc_label": "Describe your documents and transcription needs (optional)",
         "desc_hint": (
             "Write in plain language (any language): layout quirks, handwriting style, "
-            "tables, stamps, or special markers. Gemini 4 Neon will consolidate this into "
+            "tables, stamps, or special markers. Gemini Neon will consolidate this into "
             "a tailored OCR prompt."
         ),
         "desc_required": False,
@@ -274,7 +307,7 @@ _BRIEF_COPY = {
         "desc_hint": (
             "List the fields, formats, allowed choices, or conditional rules in your own words "
             "(for example: \"employee name, SSN keeping leading zeros, filing status choice, "
-            "signature checkbox, and signature date only if signed\"). Gemini 4 Neon will turn "
+            "signature checkbox, and signature date only if signed\"). Gemini Neon will turn "
             "this into a tailored prompt and JSON response schema."
         ),
         "desc_required": True,
@@ -287,8 +320,10 @@ _BRIEF_COPY = {
         "desc_label": "Describe the categories to recognize in plain language",
         "desc_hint": (
             "Describe each document type and how to recognize it. The fallback label "
-            "<code>Unknown</code> is added automatically. Gemini 4 Neon will turn this into "
-            "a tailored classification prompt and enum schema."
+            "<code>Unknown</code> is added automatically. Gemini Neon will turn this into "
+            "a tailored prompt and category definitions (used as a JSON enum schema with "
+            "Gemini Helium, Neon, or Carbon, or as <code>choice</code> criteria with the "
+            "Decisions API)."
         ),
         "desc_required": True,
         "notes_hint": "Optional edge cases (tie-breaking rules, multi-page forms, blurry scans).",
@@ -301,7 +336,7 @@ _BRIEF_COPY = {
         "desc_hint": (
             "Describe each document type and how to recognize its pages. Consecutive pages "
             "with the same label are grouped automatically, and <code>Unknown</code> is added "
-            "for blank or unrecognizable pages. Gemini 4 Neon will generate the prompt and schema."
+            "for blank or unrecognizable pages. Gemini Neon will generate the prompt and schema."
         ),
         "desc_required": True,
         "notes_hint": "Optional edge cases (cover pages, annexes, multi-page forms).",
@@ -312,6 +347,16 @@ _BRIEF_COPY = {
 def _brief_section(answers: Dict[str, Any]) -> str:
     task_key = answers["task"]
     copy_map = _BRIEF_COPY[task_key]
+    decisions = task_key == "classify" and catalog.is_decisions_model(answers.get("model", ""))
+    desc_hint = copy_map["desc_hint"]
+    if decisions:
+        desc_hint = (
+            "Describe each document type and how to recognize it. The fallback label "
+            "<code>Unknown</code> is added automatically. Because you selected the "
+            "<strong>Decisions API</strong> (<code>gemini-decision-2</code>), Gemini Neon will "
+            "turn this into mutually exclusive <code>choice</code> <code>criteria</code> and "
+            "concise decision <code>instructions</code> (no JSON prompt)."
+        )
     docs = answers["documents"]
     selected = set(docs.get("options") or [])
     options_html = ""
@@ -335,7 +380,7 @@ def _brief_section(answers: Dict[str, Any]) -> str:
           "<span class=\"hint\" id=\"doc-description-hint\">%s</span>"
           "<textarea id=\"doc-description\" name=\"doc_description\" class=\"brief-desc\" rows=\"10\" "
           "aria-describedby=\"doc-description-hint\" autocomplete=\"off\"%s>%s</textarea></div>"
-          % (esc(copy_map["desc_label"]), copy_map["desc_hint"],
+          % (esc(copy_map["desc_label"]), desc_hint,
              _attr(copy_map["desc_required"], "required"), esc(docs.get("description", "")))
         + "<div class=\"field\"><label for=\"doc-notes\">Additional instructions or edge cases (optional)</label>"
           "<span class=\"hint\" id=\"doc-notes-hint\">%s</span>"
@@ -349,17 +394,32 @@ def _brief_section(answers: Dict[str, Any]) -> str:
 def render_documents(view: View) -> str:
     answers = view.answers
     task = catalog.get_task(answers["task"])
-    written = "the prompt" if task.output == "text" else "the prompt and response schema"
+    decisions = task.key == "classify" and catalog.is_decisions_model(answers.get("model", ""))
+    if decisions:
+        lead_text = (
+            "Describe your classification categories in plain language. When you continue, the "
+            "wizard calls <strong>Gemini Neon</strong> (via your local ADC) to consolidate your "
+            "answers into concise <strong>Decisions API</strong> <code>instructions</code> and "
+            "per-category <code>choice</code> <code>criteria</code> for "
+            "<code>gemini-decision-2</code>."
+        )
+        next_label = "Generate decision call & continue"
+    else:
+        written = "the prompt" if task.output == "text" else "the prompt and response schema"
+        lead_text = (
+            "Describe your %s needs in plain language. When you continue, the wizard calls "
+            "<strong>Gemini Neon</strong> (via your local ADC) to consolidate your answers into "
+            "%s." % (esc(_in_sentence(task.title)), written)
+        )
+        next_label = "Generate prompt & continue"
     body = (
         "<h1>Describe your documents</h1>"
-        "<p class=\"lead\">Describe your %s needs in plain language. When you continue, the wizard "
-        "calls <strong>Gemini 4 Neon</strong> (via your local ADC) to consolidate your answers "
-        "into %s.</p>" % (esc(_in_sentence(task.title)), written)
+        "<p class=\"lead\">%s</p>" % lead_text
         + errors_block(view.errors)
         + _form_open("/step/documents", view.token)
         + _languages_section(answers)
         + _brief_section(answers)
-        + _actions("Generate prompt & continue")
+        + _actions(next_label)
     )
     return page("Documents", "documents", body)
 
@@ -400,65 +460,143 @@ def _schema_summary(answers: Dict[str, Any]) -> str:
     return ""
 
 
+def _decisions_call_preview(answers: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "model": answers["model"],
+        "input": [{
+            "type": "document",
+            "data": "<base64 uploaded file (or 'uri' for gcs_uri)>",
+            "mime_type": "application/pdf",
+        }],
+        "questions": {
+            "document_type": {
+                "type": "choice",
+                "instructions": generator.effective_prompt(answers),
+                "criteria": schemas.build_decision_criteria(answers["labels"]),
+            },
+        },
+    }
+
+
 def render_microservice(view: View) -> str:
     answers = view.answers
     task = catalog.get_task(answers["task"])
     schema = schemas.build_schema(answers)
     source = generator.prompt_source(answers)
+    decisions = task.key == "classify" and catalog.is_decisions_model(answers["model"])
 
-    regen_btn = (
+    current_project = (answers.get("deployment") or {}).get("project_id", "")
+    regen_controls = (
+        "<div class=\"regen-controls\">"
+        "<label class=\"regen-label\" for=\"synthesis-project\">Project ID</label>"
+        "<input type=\"text\" id=\"synthesis-project\" name=\"synthesis_project\" "
+        "value=\"%s\" placeholder=\"your-project-id\" autocomplete=\"off\" "
+        "autocapitalize=\"none\" spellcheck=\"false\">"
         "<button type=\"submit\" class=\"secondary small\" name=\"action\" "
-        "value=\"regenerate_prompt\" formnovalidate>Regenerate with Gemini 4 Neon</button>"
+        "value=\"regenerate_prompt\" formnovalidate>Regenerate with Gemini Neon</button>"
+        "</div>" % esc(current_project)
+    )
+    edited_copy = (
+        "You edited these decision instructions. They no longer match the version generated from step 2."
+        if decisions else
+        "You edited this prompt. It no longer matches the version generated from step 2."
     )
     if source == "gemini":
         banner = (
             "<div class=\"notice ok\"><div class=\"notice-row\">"
-            "<span>Consolidated by <strong>Gemini 4 Neon</strong> (via local ADC) from your "
-            "Step 2 description.</span>%s</div></div>" % regen_btn
+            "<span>Consolidated by <strong>Gemini Neon</strong> (via local ADC) from your "
+            "Step 2 description.</span>%s</div></div>" % regen_controls
         )
     elif source == "edited":
         banner = (
             "<div class=\"notice warn\"><div class=\"notice-row\">"
-            "<span>You edited this prompt. It no longer matches the version generated from "
-            "step 2.</span>%s</div></div>" % regen_btn
+            "<span>%s</span>%s</div></div>" % (edited_copy, regen_controls)
         )
     else:
         banner = (
-            "<div class=\"toolbar\">%s</div>" % regen_btn
+            "<div class=\"toolbar\">%s</div>" % regen_controls
         )
 
+    if decisions:
+        prompt_heading = "Decision instructions"
+        prompt_hint = (
+            "Short guidelines passed as <code>questions[\"document_type\"][\"instructions\"]</code> "
+            "alongside the category criteria in <code>client.decisions.create()</code>. "
+            "The Decisions API does not use a full generative JSON prompt."
+        )
+        prompt_class = "prompt prompt-compact"
+        prompt_rows = "6"
+    else:
+        prompt_heading = "Prompt"
+        prompt_hint = (
+            "The instructions sent to Gemini with every document. Review and edit them freely "
+            "before deploying."
+        )
+        prompt_class = "prompt"
+        prompt_rows = "18"
+
     prompt = (
-        "<section class=\"card\" id=\"prompt-section\"><h2><label for=\"prompt\">Prompt</label></h2>"
-        "<p class=\"hint\" id=\"prompt-hint\">The instructions sent to Gemini with every document. "
-        "Review and edit them freely before deploying.</p>"
+        "<section class=\"card\" id=\"prompt-section\"><h2><label for=\"prompt\">%s</label></h2>"
+        "<p class=\"hint\" id=\"prompt-hint\">%s</p>"
+        % (prompt_heading, prompt_hint)
         + banner
-        + "<textarea id=\"prompt\" name=\"prompt\" class=\"prompt\" rows=\"18\" "
+        + "<textarea id=\"prompt\" name=\"prompt\" class=\"%s\" rows=\"%s\" "
           "aria-describedby=\"prompt-hint\" autocomplete=\"off\" autocapitalize=\"none\" "
-          "spellcheck=\"false\">%s</textarea></section>" % esc(generator.effective_prompt(answers))
+          "spellcheck=\"false\">%s</textarea></section>"
+          % (prompt_class, prompt_rows, esc(generator.effective_prompt(answers)))
     )
 
+    task_models = catalog.models_for_task(task.key)
     models = [(m.model_id, m.name + (" (recommended)" if m.model_id == task.default_model else ""))
-              for m in catalog.MODELS]
+              for m in task_models]
     guide = "".join("<li><strong>%s</strong>: %s</li>" % (esc(m.name), esc(m.summary))
-                    for m in catalog.MODELS)
+                    for m in task_models)
+
+    level_notes = {"MINIMAL": " (Gemini Helium only)", "XHIGH": " (Gemini Helium only)"}
     levels = [(catalog.THINKING_DEFAULT, "Model default")] + [
-        (level, level + (" (Gemini 4 Hydrogen only)" if level == "XHIGH" else ""))
+        (level, level + level_notes.get(level, ""))
         for level in catalog.THINKING_LEVELS]
     levels = [(value, label + (" (recommended)" if value == task.default_thinking_level else ""))
               for value, label in levels]
     if task.output == "text":
         answer = "Markdown text, %s output tokens at most" % format(catalog.OCR_MAX_OUTPUT_TOKENS, ",")
+    elif decisions:
+        answer = ("Calibrated choice, confidence score and per-label probabilities "
+                  "(Decisions API, zero output tokens)")
     else:
         answer = "JSON that follows the response schema below"
+
+    classify_choice_notice = ""
+    if task.key == "classify":
+        classify_choice_notice = (
+            "<div class=\"notice\"><strong>Choice of processing for classification:</strong> "
+            "You can deploy with Gemini Helium, Neon, or Carbon (GenerateContent API, supporting "
+            "online and offline batch) or choose <strong>Gemini Decision 2 "
+            "(<code>gemini-decision-2</code>)</strong> to use the <strong>Decisions API "
+            "(Preview)</strong> for single-pass classification with zero output tokens, calibrated "
+            "probabilities and confidence scores (online mode with ADC). Switching between the "
+            "two APIs without manual edits automatically regenerates Step 3 with Gemini Neon.</div>"
+        )
+
+    decisions_hint = (
+        "<div class=\"notice only-decisions\"><strong>Decisions API selected:</strong> "
+        "Thinking levels and offline batch (<code>gcs_folder</code>) are not used by "
+        "<code>gemini-decision-2</code>, and authentication requires ADC (no API key). "
+        "Saving or continuing sets thinking level to Model default.</div>"
+        if task.key == "classify" else ""
+    )
+
     parameters = (
         "<fieldset class=\"card\"><legend>Model and parameters</legend>"
-        "<div class=\"field\"><label for=\"model\">Gemini model</label>"
+        + classify_choice_notice
+        + "<div class=\"field\"><label for=\"model\">Gemini model</label>"
         + _select("model", "model", models, answers["model"])
-        + "<details><summary>About the Gemini 4 models</summary><ul>%s</ul></details></div>" % guide
-        + "<div class=\"field\"><label for=\"thinking-level\">Thinking level</label>"
+        + "<details><summary>About the Gemini models</summary><ul>%s</ul></details></div>" % guide
+        + decisions_hint
+        + "<div class=\"field thinking-field\"><label for=\"thinking-level\">Thinking level</label>"
           "<span class=\"hint\" id=\"thinking-level-hint\">How much the model reasons before it "
-          "answers. Gemini 4 ignores temperature, top-p and top-k, so the wizard does not ask "
-          "for them.</span>"
+          "answers. Gemini Helium, Neon, and Carbon ignore temperature, top-p and top-k, so the "
+          "wizard does not ask for them. Gemini Decision 2 does not use thinking levels.</span>"
         + _select("thinking-level", "thinking_level", levels, answers["thinking_level"],
                   "thinking-level-hint")
         + "</div><table class=\"summary\">%s</table></fieldset>" % _rows([
@@ -468,7 +606,21 @@ def render_microservice(view: View) -> str:
     )
 
     response = ""
-    if schema is not None:
+    if decisions:
+        criteria = schemas.build_decision_criteria(answers["labels"])
+        preview = _decisions_call_preview(answers)
+        response = (
+            "<section class=\"card\"><h2>Decision criteria</h2>"
+            "<p class=\"hint\">Consolidated labels passed as a single <code>choice</code> question "
+            "to the Decisions API. To change them, adjust your description in step 2 and "
+            "regenerate.</p>"
+            "%s"
+            "<details><summary>Show the decision criteria JSON</summary>%s</details>"
+            "<details><summary>Preview the Decisions API call (<code>client.decisions.create</code>)</summary>%s</details>"
+            "</section>"
+            % (_schema_summary(answers), _schema_block(criteria), _schema_block(preview))
+        )
+    elif schema is not None:
         kind = "fields" if task.key == "extract" else "labels"
         summary_html = _schema_summary(answers)
         response = (
@@ -480,14 +632,23 @@ def render_microservice(view: View) -> str:
             % (kind, summary_html, _schema_block(schema))
         )
 
+    lead_text = (
+        "This is the definition of your classification microservice using the "
+        "<strong>Decisions API</strong> (<code>gemini-decision-2</code>): its decision "
+        "instructions, choice criteria and endpoint parameters. It is deployed as shown here."
+        if decisions else
+        "This is the definition of your %s microservice: its prompt and its "
+        "parameters. It is deployed as shown here." % esc(_in_sentence(task.title))
+    )
+    sections = (prompt + response + parameters) if decisions else (prompt + parameters + response)
+
     body = (
         "<h1>Define the microservice</h1>"
-        "<p class=\"lead\">This is the definition of your %s microservice: its prompt and its "
-        "parameters. It is deployed as shown here.</p>" % esc(_in_sentence(task.title))
+        "<p class=\"lead\">%s</p>" % lead_text
         + errors_block(view.errors)
         + warnings_block(view.warnings)
         + _form_open("/step/microservice", view.token)
-        + prompt + parameters + response
+        + sections
         + _actions()
     )
     return page("Microservice", "microservice", body)
@@ -552,12 +713,36 @@ def render_deployment(view: View) -> str:
     key_state = ("A key is stored for this session. Leave the field empty to keep it."
                  if view.has_api_key else
                  "Paste a Google Cloud API key that is allowed to call the Agent Platform API.")
+    model_id = view.answers.get("model", "")
+    model_obj = catalog.get_model(model_id)
+    decisions = catalog.is_decisions_model(model_id)
+    location_note = ""
+    if model_obj and "eu" not in model_obj.locations:
+        location_note = (
+            "<p class=\"hint\"><strong>%s</strong> is available in <code>global</code> and "
+            "<code>us</code> (<code>eu</code> is not supported).</p>" % esc(model_obj.name)
+        )
+    elif decisions:
+        location_note = (
+            "<p class=\"hint\"><strong>Gemini Decision 2 (Decisions API, Preview)</strong> "
+            "supports <code>global</code>, <code>us</code>, and <code>eu</code> (without a "
+            "Preview data residency commitment; <code>gs://</code> URIs on <code>us</code> or "
+            "<code>eu</code> must reside in that multi-region).</p>"
+        )
+    decisions_auth_notice = ""
+    if decisions:
+        decisions_auth_notice = (
+            "<div class=\"notice\"><strong>Gemini Decision 2 (Decisions API)</strong> requires "
+            "Application Default Credentials (ADC). API key authentication and offline batch "
+            "(<code>gcs_folder</code>) are not supported.</div>"
+        )
     locations = "".join(
         _option("radio", "location-" + key, "gemini_location", key, dep["gemini_location"] == key,
                 key, esc(text))
         for key, text in catalog.GEMINI_LOCATIONS)
     auth = (
         "<fieldset class=\"card\"><legend>How does the service authenticate to Gemini?</legend>"
+        + decisions_auth_notice
         + _option("radio", "auth-adc", "gemini_auth", "adc", dep["gemini_auth"] == "adc",
                   "Application Default Credentials (recommended)",
                   "The service calls Gemini as its own service account. No secret exists, so "
@@ -565,7 +750,7 @@ def render_deployment(view: View) -> str:
                   "logs show which identity made each call.")
         + "<div class=\"nested only-adc\"><fieldset><legend class=\"visually-hidden\">Gemini "
           "processing location</legend><p class=\"hint\">Where Gemini processes your documents.</p>"
-        + locations + "</fieldset></div>"
+        + location_note + locations + "</fieldset></div>"
         + _option("radio", "auth-key", "gemini_auth", "api_key", dep["gemini_auth"] == "api_key",
                   "API key",
                   "A long-lived secret. Anyone who obtains it can call Gemini at your expense "
@@ -629,9 +814,14 @@ def render_review(view: View, stages: List[Stage], source_dir: str) -> str:
 
     answers = view.answers
     schema = schemas.build_schema(answers)
-    definition = "<details><summary>Prompt</summary><pre>%s</pre></details>" % esc(
-        generator.effective_prompt(answers))
-    if schema is not None:
+    decisions = answers["task"] == "classify" and catalog.is_decisions_model(answers.get("model", ""))
+    prompt_summary = "Decision instructions" if decisions else "Prompt"
+    definition = "<details><summary>%s</summary><pre>%s</pre></details>" % (
+        prompt_summary, esc(generator.effective_prompt(answers)))
+    if decisions:
+        definition += "<details><summary>Decision criteria</summary>%s</details>" % _schema_block(
+            schemas.build_decision_criteria(answers["labels"]))
+    elif schema is not None:
         definition += "<details><summary>Response schema</summary>%s</details>" % _schema_block(schema)
     files = _rows([("%s" % name, esc(role)) for name, role in generator.service_files(answers)])
     stage_items = "".join(
@@ -748,14 +938,31 @@ def deploy_done(view: View, service_url: Optional[str]) -> str:
         link = ("<p>Read the service URL with:</p><pre>gcloud run services describe %s --region=%s "
                 "--project=%s --format='value(status.url)'</pre>"
                 % (esc(dep["service_name"]), esc(dep["region"]), esc(dep["project_id"])))
+    decisions = task.key == "classify" and catalog.is_decisions_model(answers.get("model", ""))
     if dep["access"] == "iap":
-        usage = ("<p>The link opens the API reference of the microservice. Sign in with an "
-                 "allowed account, then send a single document (<code>file</code> or "
-                 "<code>gcs_uri</code>) for online processing or a Cloud Storage folder "
-                 "(<code>gcs_folder</code>) for an offline Gemini batch job. To call the service "
-                 "from code, follow "
-                 "<a href=\"https://cloud.google.com/iap/docs/authentication-howto\" target=\"_blank\" "
-                 "rel=\"noopener\">programmatic authentication for IAP</a>.</p>")
+        if decisions:
+            usage = ("<p>The link opens the API reference of the microservice. Sign in with an "
+                     "allowed account, then send a single document (<code>file</code> or "
+                     "<code>gcs_uri</code>) for online classification via the Decisions API. To "
+                     "call the service from code, follow "
+                     "<a href=\"https://cloud.google.com/iap/docs/authentication-howto\" target=\"_blank\" "
+                     "rel=\"noopener\">programmatic authentication for IAP</a>.</p>")
+        else:
+            usage = ("<p>The link opens the API reference of the microservice. Sign in with an "
+                     "allowed account, then send a single document (<code>file</code> or "
+                     "<code>gcs_uri</code>) for online processing or a Cloud Storage folder "
+                     "(<code>gcs_folder</code>) for an offline Gemini batch job. To call the service "
+                     "from code, follow "
+                     "<a href=\"https://cloud.google.com/iap/docs/authentication-howto\" target=\"_blank\" "
+                     "rel=\"noopener\">programmatic authentication for IAP</a>.</p>")
+    elif decisions:
+        usage = ("<p>The link opens the API reference of the microservice. Pass <code>file</code> "
+                 "or <code>gcs_uri</code> for online classification via the Decisions API:</p>"
+                 "<pre># Online (local file upload)\n"
+                 "curl -X POST -F \"file=@document.pdf\" %s%s\n\n"
+                 "# Online (single Cloud Storage file)\n"
+                 "curl -X POST -F \"gcs_uri=gs://BUCKET/path/document.pdf\" %s%s</pre>"
+                 % (esc(base), esc(task.route), esc(base), esc(task.route)))
     else:
         usage = ("<p>The link opens the API reference of the microservice. Pass <code>file</code> "
                  "or <code>gcs_uri</code> for online single-document processing, or "
@@ -767,12 +974,18 @@ def deploy_done(view: View, service_url: Optional[str]) -> str:
                  "# Offline batch (Cloud Storage folder, ADC mode)\n"
                  "curl -X POST -F \"gcs_folder=gs://BUCKET/folder/\" %s%s</pre>"
                  % (esc(base), esc(task.route), esc(base), esc(task.route), esc(base), esc(task.route)))
-    endpoints = "".join("<li><code>%s</code> %s</li>" % (esc(route), esc(role)) for route, role in (
-        ("POST " + task.route, "%s (online: file or gcs_uri; offline batch: gcs_folder)" % task.title),
-        ("GET %s/batches/{job_id}" % task.route, "Check offline batch status and fetch results"),
+    route_items = [
+        ("POST " + task.route,
+         "%s (online: file or gcs_uri; Decisions API)" % task.title if decisions
+         else "%s (online: file or gcs_uri; offline batch: gcs_folder)" % task.title),
+    ]
+    if not decisions:
+        route_items.append(("GET %s/batches/{job_id}" % task.route, "Check offline batch status and fetch results"))
+    route_items.extend([
         ("GET /health", "Health check"),
         ("GET /docs", "API reference"),
-    ))
+    ])
+    endpoints = "".join("<li><code>%s</code> %s</li>" % (esc(route), esc(role)) for route, role in route_items)
     cleanup = "\n".join(plan_mod.cleanup_commands(answers))
     return (
         "<section class=\"card stage done\" id=\"done\"><h2>The deployment is complete</h2>"

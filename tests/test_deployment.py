@@ -157,13 +157,25 @@ class PlanTest(unittest.TestCase):
         answers, _ = build(gemini_auth="api_key", access="public")
         summary = dict(plan_mod.summarize(answers))
         self.assertIn("POST /v1/extract", summary["Microservice"])
-        self.assertIn("Gemini 4 Neon", summary["Gemini model"])
+        self.assertIn("Gemini Neon", summary["Gemini model"])
         self.assertEqual(summary["Prompt"], "Written from your answers")
         self.assertIn("Open.", summary["Access"])
         self.assertIn("Secret Manager", summary["Gemini authentication"])
         cleanup = plan_mod.cleanup_commands(answers)
         self.assertEqual([command.split()[1:3] for command in cleanup],
                          [["run", "services"], ["secrets", "delete"], ["iam", "service-accounts"]])
+
+    def test_summary_for_decisions_api_and_helium(self):
+        helium = dict(plan_mod.summarize(example_answers("classify")))
+        self.assertIn("Gemini Helium", helium["Gemini model"])
+        self.assertIn("offline batch: gcs_folder", helium["Microservice"])
+
+        dec = dict(plan_mod.summarize(example_answers(name="classification.us-tax-decisions.json")))
+        self.assertIn("Gemini Decision 2 (Decisions API)", dec["Gemini model"])
+        self.assertIn("single-pass (no thinking)", dec["Gemini model"])
+        self.assertIn("Decisions API", dec["Microservice"])
+        self.assertEqual(dec["Decision instructions"], "Written from your answers")
+        self.assertNotIn("gcs_folder", dec["Microservice"])
 
     def test_cleanup_removes_the_role_before_the_account(self):
         answers, _ = build()
@@ -418,9 +430,12 @@ class GcloudHelpersTest(unittest.TestCase):
         self.assertIsNone(self.call(gcloud_mod.active_account, 1, "me@example.com")[0])
 
     def test_default_project(self):
-        self.assertEqual(self.call(gcloud_mod.default_project, 0, "demo-project")[0], "demo-project")
-        self.assertIsNone(self.call(gcloud_mod.default_project, 0, "(unset)")[0])
-        self.assertIsNone(self.call(gcloud_mod.default_project, 0, "")[0])
+        with mock.patch.dict(gcloud_mod.os.environ, {}, clear=True):
+            self.assertEqual(self.call(gcloud_mod.default_project, 0, "demo-project")[0], "demo-project")
+            self.assertIsNone(self.call(gcloud_mod.default_project, 0, "(unset)")[0])
+            self.assertIsNone(self.call(gcloud_mod.default_project, 0, "")[0])
+        with mock.patch.dict(gcloud_mod.os.environ, {"CLOUDSDK_CORE_PROJECT": "env-project"}, clear=True):
+            self.assertEqual(gcloud_mod.default_project(), "env-project")
 
     def test_project_number(self):
         value, args = self.call(gcloud_mod.project_number, 0, NOISE + "123456789012", "demo-project")

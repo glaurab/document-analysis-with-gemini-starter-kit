@@ -244,19 +244,27 @@ def summarize(answers: Dict[str, Any]) -> List[Tuple[str, str]]:
     dep = answers["deployment"]
     task = catalog.get_task(answers["task"])
     model = catalog.get_model(answers["model"])
+    decisions = task.key == "classify" and catalog.is_decisions_model(answers["model"])
     source = generator.prompt_source(answers)
     if source == "gemini":
-        prompt_label = "Consolidated by Gemini 4 Neon"
+        prompt_label = "Consolidated by Gemini Neon"
     elif source == "edited":
         prompt_label = "Edited by you"
     else:
         prompt_label = "Written from your answers"
+    if decisions:
+        microservice_row = ("%s. Endpoint: POST %s (online: file/gcs_uri; Decisions API)"
+                            % (task.title, task.route))
+        model_row = "%s, single-pass (no thinking)" % (model.name if model else answers["model"])
+    else:
+        microservice_row = ("%s. Endpoint: POST %s (online: file/gcs_uri; offline batch: gcs_folder)"
+                            % (task.title, task.route))
+        model_row = "%s, %s" % (model.name if model else answers["model"],
+                                thinking_label(answers))
     rows: List[Tuple[str, str]] = [
-        ("Microservice", "%s. Endpoint: POST %s (online: file/gcs_uri; offline batch: gcs_folder)"
-                         % (task.title, task.route)),
-        ("Gemini model", "%s, %s" % (model.name if model else answers["model"],
-                                     thinking_label(answers))),
-        ("Prompt", prompt_label),
+        ("Microservice", microservice_row),
+        ("Gemini model", model_row),
+        ("Decision instructions" if decisions else "Prompt", prompt_label),
         ("Project", dep["project_id"]),
         ("Cloud Run service", "%s in %s" % (dep["service_name"], dep["region"])),
     ]

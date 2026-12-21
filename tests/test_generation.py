@@ -138,14 +138,34 @@ class DefinitionTest(unittest.TestCase):
         self.assertIn("response_schema", extract)
 
         classify = generator.build_parameters(example_answers("classify"))
-        self.assertEqual((classify["task"], classify["route"], classify["model"], classify["thinking_level"]),
-                         ("classify", "/v1/classify", "gemini-4-hydrogen", "LOW"))
+        self.assertEqual((classify["task"], classify["route"], classify["api"],
+                          classify["model"], classify["thinking_level"]),
+                         ("classify", "/v1/classify", "generate_content", "gemini-helium", "LOW"))
         self.assertEqual(classify["unknown_label"], "Unknown")
 
+        classify_dec = generator.build_parameters(
+            example_answers(name="classification.us-tax-decisions.json"))
+        self.assertEqual((classify_dec["task"], classify_dec["route"], classify_dec["api"],
+                          classify_dec["model"], classify_dec["thinking_level"]),
+                         ("classify", "/v1/classify", "decisions", "gemini-decision-2", None))
+        self.assertNotIn("response_schema", classify_dec)
+        self.assertIn("FormW4", classify_dec["decision_criteria"])
+        self.assertEqual(classify_dec["decision_criteria"]["Unknown"],
+                         schemas.UNKNOWN_CRITERIA_DESCRIPTION)
+
         split = generator.build_parameters(example_answers("split"))
-        self.assertEqual((split["task"], split["route"], split["model"], split["thinking_level"]),
-                         ("split", "/v1/split", "gemini-4-hydrogen", "LOW"))
+        self.assertEqual((split["task"], split["route"], split["api"],
+                          split["model"], split["thinking_level"]),
+                         ("split", "/v1/split", "generate_content", "gemini-helium", "LOW"))
         self.assertEqual(split["unknown_label"], "Unknown")
+
+    def test_decisions_classification_prompt_omits_json_wording(self):
+        answers = example_answers(name="classification.us-tax-decisions.json")
+        prompt = prompts.build_prompt(answers)
+        self.assertIn("US tax and payroll documents", prompt)
+        self.assertIn("Unknown", prompt)
+        self.assertNotIn("JSON format", prompt)
+        self.assertIsNone(schemas.build_schema(answers))
 
     def test_schemas_use_only_supported_fields(self):
         for task in catalog.TASK_KEYS:
@@ -218,6 +238,204 @@ class WriteServiceTest(unittest.TestCase):
             self.assertIn(hostile, (source / "prompt.txt").read_text(encoding="utf-8"))
             parameters = json.loads((source / "parameters.json").read_text(encoding="utf-8"))
             self.assertIn(hostile, parameters["summary"])
+
+
+class ClassificationRuntimeTest(unittest.TestCase):
+    """Exercises microservice/gemini.py and tasks/classification.py without external packages."""
+
+    def load_classification(self, answers):
+        import importlib.util
+        import sys
+        from types import ModuleType, SimpleNamespace
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        source = generator.write_service(answers, Path(tmp.name))
+
+        # Provide minimal google.genai stubs so microservice/gemini.py and task.py run stdlib-only.
+        class StubAPIError(Exception):
+            def __init__(self, code, status, message):
+                super().__init__(message)
+                self.code = code
+                self.status = status
+                self.message = message
+
+        class StubDecisionsError(Exception):
+            def __init__(self, status_code, message):
+                super().__init__(message)
+                self.status_code = status_code
+                self.message = message
+
+        class StubPart:
+            def __init__(self, *, file_data=None, inline_data=None, text=None):
+                self.file_data = file_data
+                self.inline_data = inline_data
+                self.text = text
+
+            @classmethod
+            def from_uri(cls, *, file_uri, mime_type):
+                return cls(file_data=SimpleNamespace(file_uri=file_uri, mime_type=mime_type))
+
+            @classmethod
+            def from_bytes(cls, *, data, mime_type):
+                return cls(inline_data=SimpleNamespace(data=data, mime_type=mime_type))
+
+            @classmethod
+            def from_text(cls, *, text):
+                return cls(text=text)
+
+        stub_google = ModuleType("google")
+        stub_genai = ModuleType("google.genai")
+        stub_errors = ModuleType("google.genai.errors")
+        stub_errors.APIError = StubAPIError
+        stub_interr = ModuleType("google.genai._interactions_errors")
+        stub_interr.APIError = StubDecisionsError
+        stub_types = ModuleType("google.genai.types")
+        stub_types.Part = StubPart
+        stub_types.GenerateContentConfig = lambda **kw: SimpleNamespace(**kw)
+        stub_types.ThinkingConfig = lambda **kw: SimpleNamespace(**kw)
+        stub_genai.Client = lambda **kw: SimpleNamespace(**kw)
+        stub_genai.errors = stub_errors
+        stub_genai.types = stub_types
+        stub_google.genai = stub_genai
+
+        saved = {name: sys.modules.get(name) for name in (
+            "google", "google.genai", "google.genai.errors",
+            "google.genai._interactions_errors", "google.genai.types", "gemini", "task",
+        )}
+        sys.modules.update({
+            "google": stub_google,
+            "google.genai": stub_genai,
+            "google.genai.errors": stub_errors,
+            "google.genai._interactions_errors": stub_interr,
+            "google.genai.types": stub_types,
+        })
+
+        def restore():
+            for name, prev in saved.items():
+                if prev is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = prev
+
+        self.addCleanup(restore)
+
+        spec_g = importlib.util.spec_from_file_location("gemini", source / "gemini.py")
+        gemini_mod = importlib.util.module_from_spec(spec_g)
+        sys.modules["gemini"] = gemini_mod
+        spec_g.loader.exec_module(gemini_mod)
+
+        spec_t = importlib.util.spec_from_file_location("task", source / "task.py")
+        task_mod = importlib.util.module_from_spec(spec_t)
+        sys.modules["task"] = task_mod
+        spec_t.loader.exec_module(task_mod)
+
+        params = json.loads((source / "parameters.json").read_text(encoding="utf-8"))
+        prompt = (source / "prompt.txt").read_text(encoding="utf-8").strip()
+        return SimpleNamespace(
+            gemini=gemini_mod, task=task_mod, parameters=params, prompt=prompt,
+            StubAPIError=StubAPIError, StubDecisionsError=StubDecisionsError,
+        )
+
+    def test_classification_decisions_path_inline_and_gcs_and_safety_block(self):
+        from types import SimpleNamespace
+
+        svc = self.load_classification(example_answers(name="classification.us-tax-decisions.json"))
+        calls = []
+
+        class FakeDecisions:
+            def __init__(self, response):
+                self.response = response
+
+            def create(self, *, model, input, questions):
+                calls.append((model, input, questions))
+                return self.response
+
+        ok_response = SimpleNamespace(
+            prompt_feedback=None,
+            answers={
+                "document_type": SimpleNamespace(
+                    choice="FormW4",
+                    confidence=0.97,
+                    probabilities={"FormW4": 0.97, "FormW2": 0.02, "Unknown": 0.01},
+                )
+            },
+            usage=SimpleNamespace(
+                total_input_tokens=320, total_output_tokens=0,
+                total_thought_tokens=0, total_tokens=320,
+            ),
+        )
+        svc.gemini._client = SimpleNamespace(decisions=FakeDecisions(ok_response))
+
+        pdf_part = svc.gemini.document_part("application/pdf", data=b"%PDF-1.4\n")
+        result, usage = svc.task.run(pdf_part, svc.prompt, svc.parameters)
+        self.assertEqual(result["document_type"], "FormW4")
+        self.assertAlmostEqual(result["confidence"], 0.97)
+        self.assertAlmostEqual(result["probabilities"]["FormW4"], 0.97)
+        self.assertEqual(usage, {
+            "prompt_tokens": 320, "output_tokens": 0, "thinking_tokens": 0, "total_tokens": 320,
+        })
+        model_arg, input_arg, questions_arg = calls[0]
+        self.assertEqual(model_arg, "gemini-decision-2")
+        self.assertEqual(input_arg[0]["type"], "document")
+        self.assertEqual(input_arg[0]["mime_type"], "application/pdf")
+        self.assertIn("data", input_arg[0])
+        self.assertEqual(questions_arg["document_type"]["type"], "choice")
+        self.assertEqual(questions_arg["document_type"]["instructions"], svc.prompt)
+        self.assertEqual(questions_arg["document_type"]["criteria"],
+                         svc.parameters["decision_criteria"])
+
+        # GCS URI for an image produces an image content block with uri.
+        img_part = svc.gemini.document_part("image/png", gcs_uri="gs://b/scan.png")
+        svc.task.run(img_part, svc.prompt, svc.parameters)
+        self.assertEqual(calls[1][1], [{
+            "type": "image", "uri": "gs://b/scan.png", "mime_type": "image/png",
+        }])
+
+        # Safety block raises TaskError (fail-closed -> HTTP 502).
+        blocked = SimpleNamespace(
+            prompt_feedback=SimpleNamespace(block_reason="safety"),
+            answers={},
+            usage=None,
+        )
+        svc.gemini._client = SimpleNamespace(decisions=FakeDecisions(blocked))
+        with self.assertRaises(svc.gemini.TaskError):
+            svc.task.run(pdf_part, svc.prompt, svc.parameters)
+
+        # Error extraction works for both GenerateContent and Decisions API error shapes.
+        self.assertEqual(
+            svc.gemini.api_error_info(svc.StubAPIError(429, "RESOURCE_EXHAUSTED", "Quota")),
+            (429, "RESOURCE_EXHAUSTED", "Quota"),
+        )
+        self.assertEqual(
+            svc.gemini.api_error_info(svc.StubDecisionsError(403, "Permission denied")),
+            (403, "StubDecisionsError", "Permission denied"),
+        )
+
+    def test_classification_generate_content_path_uses_gemini_helium(self):
+        from types import SimpleNamespace
+
+        svc = self.load_classification(example_answers("classify"))
+        calls = []
+
+        class FakeModels:
+            def generate_content(self, *, model, contents, config):
+                calls.append((model, contents, config))
+                return SimpleNamespace(
+                    text=json.dumps({"document_type": "FormW2"}),
+                    usage_metadata=SimpleNamespace(
+                        prompt_token_count=100, candidates_token_count=5,
+                        thoughts_token_count=2, total_token_count=107,
+                    ),
+                    candidates=[SimpleNamespace(finish_reason="STOP")],
+                )
+
+        svc.gemini._client = SimpleNamespace(models=FakeModels())
+        doc = svc.gemini.document_part("application/pdf", data=b"%PDF-1.4\n")
+        result, usage = svc.task.run(doc, svc.prompt, svc.parameters)
+        self.assertEqual(result, {"document_type": "FormW2"})
+        self.assertEqual(usage["total_tokens"], 107)
+        self.assertEqual(calls[0][0], "gemini-helium")
 
 
 if __name__ == "__main__":

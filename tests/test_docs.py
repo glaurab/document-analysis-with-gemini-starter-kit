@@ -51,10 +51,11 @@ class DocumentationTest(unittest.TestCase):
                 checked += 1
         self.assertGreater(checked, 10)
 
-    def test_readme_names_the_three_gemini_4_models_and_disclaimer(self):
+    def test_readme_names_all_models_examples_and_disclaimer(self):
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-        for model in ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"):
+        for model in ("gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-decision-2"):
             self.assertIn(model, readme)
+        self.assertIn("Decisions API", readme)
         self.assertIn(DISCLAIMER, readme)
         for example in EXAMPLE_FILES:
             self.assertIn("examples/" + example, readme)

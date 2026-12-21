@@ -49,7 +49,14 @@ def active_account() -> Optional[str]:
 
 
 def default_project() -> Optional[str]:
-    code, out, _ = read(["config", "get-value", "project"])
+    env_project = os.environ.get("CLOUDSDK_CORE_PROJECT", "").strip()
+    if env_project and env_project != "(unset)" and " " not in env_project:
+        return env_project
+    code, out, _ = read([
+        "config", "configurations", "list",
+        "--filter=is_active=true",
+        "--format=value(properties.core.project)",
+    ])
     value = out.splitlines()[-1].strip() if code == 0 and out else ""
     return value if value and value != "(unset)" and " " not in value else None
 

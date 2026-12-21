@@ -1,4 +1,4 @@
-"""Static catalog: tasks, Gemini 4 models, locations and field types.
+"""Static catalog: tasks, Gemini models, APIs, locations and field types.
 
 Everything the wizard offers as a choice is declared here, so adding a model
 or a region is a one-line change.
@@ -11,7 +11,13 @@ from typing import Optional, Tuple
 
 # Keeps the model's own thinking level: the service then sends no thinking level.
 THINKING_DEFAULT = "default"
-THINKING_LEVELS: Tuple[str, ...] = ("LOW", "MEDIUM", "HIGH", "XHIGH")
+THINKING_LEVELS: Tuple[str, ...] = ("MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH")
+
+API_GENERATE_CONTENT = "generate_content"
+API_DECISIONS = "decisions"
+DECISIONS_MODEL_ID = "gemini-decision-2"
+# Decisions API choice questions allow 2 to 255 options, and Unknown is reserved.
+DECISIONS_MAX_LABELS = 254
 
 
 @dataclass(frozen=True)
@@ -20,28 +26,50 @@ class GeminiModel:
     name: str
     summary: str
     thinking_levels: Tuple[str, ...]
+    api: str = API_GENERATE_CONTENT
+    tasks: Optional[Tuple[str, ...]] = None
+    locations: Tuple[str, ...] = ("global", "us", "eu")
+    supports_api_key: bool = True
+    supports_batch: bool = True
 
 
-# The Gemini 4 family. To add a model, append one entry.
+# Models offered by the wizard. To add a model, append one entry.
 MODELS: Tuple[GeminiModel, ...] = (
     GeminiModel(
         "gemini-4-carbon",
-        "Gemini 4 Carbon",
+        "Gemini Carbon",
         "Frontier model for deep work on complex documents. "
         "Access is limited to verified enterprise customers.",
         ("LOW", "MEDIUM", "HIGH"),
+        locations=("global", "us", "eu"),
     ),
     GeminiModel(
         "gemini-4-neon",
-        "Gemini 4 Neon",
-        "A general-purpose model of the Gemini 4 family.",
+        "Gemini Neon",
+        "A general-purpose model of the Gemini family.",
         ("LOW", "MEDIUM", "HIGH"),
+        locations=("global", "us", "eu"),
     ),
     GeminiModel(
-        "gemini-4-hydrogen",
-        "Gemini 4 Hydrogen",
-        "Built for speed and efficiency. Suited to high-volume classification and splitting.",
-        ("LOW", "MEDIUM", "HIGH", "XHIGH"),
+        "gemini-helium",
+        "Gemini Helium",
+        "Built for speed and efficiency with fewer output tokens and MINIMAL-to-XHIGH "
+        "thinking. Suited to high-volume classification and splitting (available in global and us).",
+        ("MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"),
+        locations=("global", "us"),
+    ),
+    GeminiModel(
+        DECISIONS_MODEL_ID,
+        "Gemini Decision 2 (Decisions API)",
+        "Preview model via the Decisions API for single-pass classification with zero "
+        "output tokens, calibrated probabilities and confidence scores (classification only, "
+        "online mode with ADC).",
+        (),
+        api=API_DECISIONS,
+        tasks=("classify",),
+        locations=("global", "us", "eu"),
+        supports_api_key=False,
+        supports_batch=False,
     ),
 )
 
@@ -53,6 +81,19 @@ def get_model(model_id: str) -> Optional[GeminiModel]:
         if model.model_id == model_id:
             return model
     return None
+
+
+def models_for_task(task_key: str) -> Tuple[GeminiModel, ...]:
+    return tuple(m for m in MODELS if m.tasks is None or task_key in m.tasks)
+
+
+def model_api(model_id: str) -> str:
+    model = get_model(model_id)
+    return model.api if model else API_GENERATE_CONTENT
+
+
+def is_decisions_model(model_id: str) -> bool:
+    return model_api(model_id) == API_DECISIONS
 
 
 @dataclass(frozen=True)
@@ -91,16 +132,17 @@ TASKS: Tuple[Task, ...] = (
     Task(
         "classify",
         "Classification",
-        "Assigns one label from your list to a document.",
+        "Assigns one label from your list to a document. Supports Gemini Helium, Neon, and Carbon "
+        "or the Decisions API (Gemini Decision 2).",
         "/v1/classify", "classification.py", "document-classification",
-        "gemini-4-hydrogen", "LOW", "json",
+        "gemini-helium", "LOW", "json",
     ),
     Task(
         "split",
         "Splitting",
         "Labels every page, so a bundle can be split into its separate documents.",
         "/v1/split", "splitting.py", "document-splitting",
-        "gemini-4-hydrogen", "LOW", "json",
+        "gemini-helium", "LOW", "json",
     ),
 )
 

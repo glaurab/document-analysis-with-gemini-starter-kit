@@ -193,15 +193,21 @@ class WizardServerTest(unittest.TestCase):
     def post(self, path, form, **kwargs):
         return self.request("POST", path, form=form, **kwargs)
 
-    def answer_all_steps(self, task="extract", prompt=None):
+    def answer_all_steps(self, task="extract", prompt=None, gemini_location=None):
         self.post("/step/task", [("task", task), ("action", "next")])
         self.post("/step/documents", documents_form(self.session.answers) + [("action", "next")])
         self.post("/step/microservice",
                   microservice_form(self.session.answers, prompt=prompt) + [("action", "next")])
-        return self.post("/step/deployment", DEPLOYMENT_FORM + [("action", "next")])
+        dep_form = list(DEPLOYMENT_FORM)
+        if gemini_location is not None:
+            dep_form = [
+                ("gemini_location", gemini_location) if k == "gemini_location" else (k, v)
+                for k, v in dep_form
+            ]
+        return self.post("/step/deployment", dep_form + [("action", "next")])
 
-    def accept(self, task="extract", prompt=None):
-        self.answer_all_steps(task=task, prompt=prompt)
+    def accept(self, task="extract", prompt=None, gemini_location=None):
+        self.answer_all_steps(task=task, prompt=prompt, gemini_location=gemini_location)
         return self.post("/step/review", [("action", "accept")])
 
     # ----------------------------------------------------------------- access
@@ -249,8 +255,9 @@ class WizardServerTest(unittest.TestCase):
 
     def test_task_step_is_a_single_choice(self):
         body = self.get("/step/task")[2]
-        self.assertIn("Document processing with Gemini 4 (Hydrogen, Neon, Carbon)", body)
-        self.assertEqual(body.count('type="radio"'), 4)
+        self.assertIn("Document processing with Gemini (Helium, Neon, Carbon &amp; Decision 2)", body)
+        self.assertEqual(body.count('name="task"'), 4)
+        self.assertEqual(body.count('name="classify_api"'), 2)
         self.assertIn("Part 1: Document analysis", body)
         self.assertIn("Part 2: Cloud Run deployment", body)
 
@@ -281,7 +288,7 @@ class WizardServerTest(unittest.TestCase):
         body = self.get("/step/documents")[2]
         self.assertIn("Document languages", body)
         self.assertIn("Documents and OCR guidance", body)
-        self.assertIn("Gemini 4 Neon", body)
+        self.assertIn("Gemini Neon", body)
         self.assertNotIn("Document and fields to extract", body)
         self.assertNotIn("Document categories", body)
 
@@ -311,7 +318,7 @@ class WizardServerTest(unittest.TestCase):
         self.assertEqual((status, headers["Location"]), (303, "/step/microservice"))
         self.assertEqual(self.synthesis_calls, ["extract"])
         body = self.get("/step/microservice")[2]
-        self.assertIn("Consolidated by <strong>Gemini 4 Neon</strong>", body)
+        self.assertIn("Consolidated by <strong>Gemini Neon</strong>", body)
         self.assertIn("supplier_vat_number", body)
 
         self.post("/step/task", [("task", "split")])
@@ -329,12 +336,12 @@ class WizardServerTest(unittest.TestCase):
         self.assertIn("POST /v1/extract", body)
         self.assertIn("IRS Form W-4", body)
         self.assertIn("Response schema", body)
-        self.assertIn("Consolidated by <strong>Gemini 4 Neon</strong>", body)
+        self.assertIn("Consolidated by <strong>Gemini Neon</strong>", body)
         self.assertNotIn("You edited this prompt", body)
 
         # Edit the prompt and change model + thinking level.
         status, headers, _ = self.post("/step/microservice", [
-            ("model", "gemini-4-hydrogen"),
+            ("model", "gemini-helium"),
             ("thinking_level", "HIGH"),
             ("prompt", "My custom extraction prompt."),
             ("action", "next"),
@@ -343,16 +350,16 @@ class WizardServerTest(unittest.TestCase):
         self.assertEqual(self.session.answers["prompt"], "My custom extraction prompt.")
         self.assertEqual(self.session.answers["prompt_source"], "edited")
         self.assertEqual((self.session.answers["model"], self.session.answers["thinking_level"]),
-                         ("gemini-4-hydrogen", "HIGH"))
+                         ("gemini-helium", "HIGH"))
 
-        # Returning to step 3 flags the edited prompt and offers to regenerate it with Gemini 4 Neon.
+        # Returning to step 3 flags the edited prompt and offers to regenerate it with Gemini Neon.
         body = self.get("/step/microservice")[2]
         self.assertIn("You edited this prompt", body)
         self.assertIn("My custom extraction prompt.", body)
 
         calls_before = len(self.synthesis_calls)
         status, headers, _ = self.post("/step/microservice", [
-            ("model", "gemini-4-hydrogen"),
+            ("model", "gemini-helium"),
             ("thinking_level", "HIGH"),
             ("prompt", "My custom extraction prompt."),
             ("action", "regenerate_prompt"),
@@ -361,8 +368,158 @@ class WizardServerTest(unittest.TestCase):
         self.assertEqual(len(self.synthesis_calls), calls_before + 1)
         self.assertEqual(self.session.answers["prompt_source"], "gemini")
         body = self.get("/step/microservice")[2]
-        self.assertIn("Consolidated by <strong>Gemini 4 Neon</strong>", body)
+        self.assertIn("Consolidated by <strong>Gemini Neon</strong>", body)
         self.assertNotIn("You edited this prompt", body)
+
+    def test_microservice_step_allows_editing_synthesis_project_id(self):
+        self.post("/step/task", [("task", "classify")])
+        self.post("/step/documents", documents_form(self.session.answers) + [("action", "next")])
+        body = self.get("/step/microservice")[2]
+        self.assertIn('name="synthesis_project"', body)
+
+        seen_projects = []
+
+        def capture_consolidate(answers, project_id=None, caller=None):
+            seen_projects.append(answers["deployment"]["project_id"])
+            answers["prompt"] = "Consolidated with custom project."
+            answers["prompt_source"] = "gemini"
+            return server.synthesizer.SynthesisResult(
+                used_gemini=True, model="gemini-4-neon", prompt=answers["prompt"])
+
+        with mock.patch.object(server.synthesizer, "consolidate", side_effect=capture_consolidate):
+            status, headers, _ = self.post("/step/microservice", [
+                ("synthesis_project", "custom-project"),
+                ("model", "gemini-decision-2"),
+                ("thinking_level", "LOW"),
+                ("prompt", "Old prompt."),
+                ("action", "regenerate_prompt"),
+            ])
+        self.assertEqual((status, headers["Location"]), (303, "/step/microservice#prompt-section"))
+        self.assertEqual(seen_projects, ["custom-project"])
+        self.assertEqual(self.session.answers["deployment"]["project_id"], "custom-project")
+        self.assertIn('value="custom-project"', self.get("/step/deployment")[2])
+
+    def test_session_refreshes_project_id_before_synthesis_when_not_user_set(self):
+        self.session.gcloud_found = True
+        self.session._project_user_set = False
+        self.session.answers["deployment"]["project_id"] = "old-project"
+        self.post("/step/task", [("task", "ocr")])
+        with mock.patch.object(server.gcloud, "adc_quota_project", return_value="new-project"), \
+                mock.patch.object(server.gcloud, "default_project", return_value="old-project"):
+            self.post("/step/documents", documents_form(self.session.answers) + [("action", "next")])
+        self.assertEqual(self.session.answers["deployment"]["project_id"], "new-project")
+
+    def test_classification_decisions_api_chosen_in_step_1_tailors_step_2_and_step_3(self):
+        status, headers, _ = self.post("/step/task", [
+            ("task", "classify"),
+            ("classify_api", "decisions"),
+            ("action", "next"),
+        ])
+        self.assertEqual((status, headers["Location"]), (303, "/step/documents"))
+        self.assertEqual(self.session.answers["model"], "gemini-decision-2")
+        self.assertEqual(self.session.answers["thinking_level"], "default")
+
+        docs_body = self.get("/step/documents")[2]
+        self.assertIn("Generate decision call &amp; continue", docs_body)
+        self.assertIn("Decisions API", docs_body)
+
+        status, headers, _ = self.post(
+            "/step/documents", documents_form(self.session.answers) + [("action", "next")])
+        self.assertEqual((status, headers["Location"]), (303, "/step/microservice"))
+        self.assertEqual(self.synthesis_calls, ["classify"])
+        self.assertIsNotNone(self.session.synthesis_fingerprint)
+
+        body = self.get("/step/microservice")[2]
+        self.assertIn("Decision instructions", body)
+        self.assertIn("Decision criteria", body)
+        self.assertIn("client.decisions.create", body)
+        self.assertIn("prompt-compact", body)
+        self.assertIn("Consolidated by <strong>Gemini Neon</strong>", body)
+
+        # Continuing without switching API advances directly to deployment.
+        status, headers, _ = self.post("/step/microservice", [
+            ("model", "gemini-decision-2"),
+            ("thinking_level", "default"),
+            ("prompt", generator.effective_prompt(self.session.answers)),
+            ("action", "next"),
+        ])
+        self.assertEqual((status, headers["Location"]), (303, "/step/deployment"))
+
+        global_form = [
+            ("gemini_location", "global") if k == "gemini_location" else (k, v)
+            for k, v in DEPLOYMENT_FORM
+        ]
+        self.post("/step/deployment", global_form + [("action", "next")])
+        rev_body = self.get("/step/review")[2]
+        self.assertIn("Decision instructions", rev_body)
+        self.assertIn("Decision criteria", rev_body)
+
+        # Returning to Step 1 and switching back to GenerateContent resets model & synthesis state.
+        self.post("/step/task", [("task", "classify"), ("classify_api", "generate_content"),
+                                   ("action", "next")])
+        self.assertEqual(self.session.answers["model"], "gemini-helium")
+        self.assertEqual(self.session.answers["thinking_level"], "LOW")
+        self.assertIsNone(self.session.synthesis_fingerprint)
+
+    def test_classification_offers_decisions_api_and_switches_cleanly(self):
+        self.post("/step/task", [("task", "classify")])
+        self.post("/step/documents", documents_form(self.session.answers) + [("action", "next")])
+        self.assertEqual(len(self.synthesis_calls), 1)
+        body = self.get("/step/microservice")[2]
+        self.assertIn("Choice of processing for classification", body)
+        self.assertIn("gemini-decision-2", body)
+        self.assertIn("gemini-helium", body)
+
+        # Switching to Gemini Decision 2 in Step 3 without manual edits automatically
+        # re-synthesizes and stays on Step 3 so the user can review the Decisions API call.
+        status, headers, _ = self.post("/step/microservice", [
+            ("model", "gemini-decision-2"),
+            ("thinking_level", "LOW"),
+            ("prompt", generator.effective_prompt(self.session.answers)),
+            ("action", "next"),
+        ])
+        self.assertEqual((status, headers["Location"]), (303, "/step/microservice#prompt-section"))
+        self.assertEqual(len(self.synthesis_calls), 2)
+        self.assertEqual(self.session.answers["model"], "gemini-decision-2")
+        self.assertEqual(self.session.answers["thinking_level"], "default")
+        refreshed = self.get("/step/microservice")[2]
+        self.assertIn("Decision instructions", refreshed)
+        self.assertIn("client.decisions.create", refreshed)
+
+        # Submitting again with Decisions API advances to Deployment.
+        status, headers, _ = self.post("/step/microservice", [
+            ("model", "gemini-decision-2"),
+            ("thinking_level", "default"),
+            ("prompt", generator.effective_prompt(self.session.answers)),
+            ("action", "next"),
+        ])
+        self.assertEqual((status, headers["Location"]), (303, "/step/deployment"))
+
+        dep_body = self.get("/step/deployment")[2]
+        self.assertIn("requires Application Default Credentials (ADC)", dep_body)
+        bad_form = [pair for pair in DEPLOYMENT_FORM if pair[0] != "gemini_auth"]
+        status, headers, _ = self.post(
+            "/step/deployment", bad_form + [("gemini_auth", "api_key"), ("api_key", "k"), ("action", "next")])
+        self.assertEqual((status, headers["Location"]), (303, "/step/deployment#errors"))
+        self.assertIn("requires Application Default Credentials", self.get("/step/deployment")[2])
+
+        status, headers, _ = self.post("/step/deployment", DEPLOYMENT_FORM + [("action", "next")])
+        self.assertEqual((status, headers["Location"]), (303, "/step/review"))
+        rev_body = self.get("/step/review")[2]
+        self.assertIn("Decision criteria", rev_body)
+        self.assertIn("Decision instructions", rev_body)
+        self.assertIn("Gemini Decision 2 (Decisions API)", rev_body)
+
+    def test_deployment_step_rejects_eu_location_for_gemini_helium(self):
+        self.post("/step/task", [("task", "classify")])
+        self.post("/step/documents", documents_form(self.session.answers) + [("action", "next")])
+        self.post("/step/microservice",
+                  microservice_form(self.session.answers) + [("action", "next")])
+        dep_body = self.get("/step/deployment")[2]
+        self.assertIn("<code>eu</code> is not supported", dep_body)
+        status, headers, _ = self.post("/step/deployment", DEPLOYMENT_FORM + [("action", "next")])
+        self.assertEqual((status, headers["Location"]), (303, "/step/deployment#errors"))
+        self.assertIn("not available in the eu location", self.get("/step/deployment")[2])
 
     def test_microservice_step_rejects_unsupported_thinking_level(self):
         self.post("/step/task", [("task", "ocr")])
@@ -449,7 +606,9 @@ class WizardServerTest(unittest.TestCase):
     # ----------------------------------------------------------------- deploy
 
     def test_accept_writes_the_microservice_and_opens_the_deploy_page(self):
-        status, headers, _ = self.accept(task="classify", prompt="Custom classifier prompt.")
+        status, headers, _ = self.accept(
+            task="classify", prompt="Custom classifier prompt.", gemini_location="global"
+        )
         self.assertEqual((status, headers["Location"]), (303, "/step/deploy"))
         service_dir = Path(self.tmp.name) / "docs" / "service"
         self.assertTrue((service_dir / "task.py").is_file())
@@ -502,7 +661,16 @@ class WizardServerTest(unittest.TestCase):
                          .split("</section>")[0])
 
     def test_completion_shows_the_docs_link_and_single_endpoint(self):
-        self.accept(task="classify")
+        global_form = [
+            ("gemini_location", "global") if k == "gemini_location" else (k, v)
+            for k, v in DEPLOYMENT_FORM
+        ]
+        self.post("/step/task", [("task", "classify")])
+        self.post("/step/documents", documents_form(self.session.answers) + [("action", "next")])
+        self.post("/step/microservice",
+                  microservice_form(self.session.answers) + [("action", "next")])
+        self.post("/step/deployment", global_form + [("action", "next")])
+        self.post("/step/review", [("action", "accept")])
         for key in list(self.session.runs):
             if key == "identity":
                 self.post("/deploy", [("stage", key), ("action", "skip")])
@@ -568,13 +736,13 @@ class WizardServerTest(unittest.TestCase):
         fallback = server.synthesizer.SynthesisResult(
             used_gemini=False, model="gemini-4-neon",
             prompt=generator.generated_prompt(self.session.answers),
-            warning="Could not consolidate with Gemini 4 Neon via ADC.")
+            warning="Could not consolidate with Gemini Neon via ADC.")
         with mock.patch.object(server.synthesizer, "consolidate", return_value=fallback):
             status, headers, _ = self.post(
                 "/step/documents", documents_form(self.session.answers) + [("action", "next")])
         self.assertEqual((status, headers["Location"]), (303, "/step/microservice"))
         body = self.get("/step/microservice")[2]
-        self.assertIn("Could not consolidate with Gemini 4 Neon via ADC.", body)
+        self.assertIn("Could not consolidate with Gemini Neon via ADC.", body)
 
     def test_pages_contain_no_script(self):
         self.accept()

@@ -24,9 +24,13 @@ class DefaultsTest(unittest.TestCase):
         self.assertEqual(dep["access"], "iap")
         self.assertEqual(dep["gemini_auth"], "adc")
 
-    def test_the_catalog_offers_the_three_gemini_4_models(self):
+    def test_the_catalog_offers_gemini_helium_neon_carbon_and_decision_2_models(self):
         self.assertEqual(set(catalog.MODEL_IDS), {
-            "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"})
+            "gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-decision-2"})
+        self.assertEqual([m.model_id for m in catalog.models_for_task("classify")],
+                         ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-decision-2"])
+        self.assertEqual([m.model_id for m in catalog.models_for_task("extract")],
+                         ["gemini-4-carbon", "gemini-4-neon", "gemini-helium"])
 
     def test_the_catalog_offers_the_four_tasks(self):
         self.assertEqual(catalog.TASK_KEYS, ("ocr", "extract", "classify", "split"))
@@ -64,7 +68,7 @@ class OneTaskTest(unittest.TestCase):
     def test_each_task_brings_its_recommended_model_and_thinking_level(self):
         answers = answers_mod.default_answers()
         expected = {"ocr": ("gemini-4-neon", "HIGH"), "extract": ("gemini-4-neon", "default"),
-                    "classify": ("gemini-4-hydrogen", "LOW"), "split": ("gemini-4-hydrogen", "LOW")}
+                    "classify": ("gemini-helium", "LOW"), "split": ("gemini-helium", "LOW")}
         for task, definition in expected.items():
             answers_mod.set_task(answers, task)
             self.assertEqual((answers["model"], answers["thinking_level"]), definition, task)
@@ -75,7 +79,7 @@ class OneTaskTest(unittest.TestCase):
         answers_mod.set_task(answers, "ocr")
         answers.update(model="gemini-4-carbon", thinking_level="LOW", prompt="My OCR prompt.")
         answers_mod.set_task(answers, "classify")
-        self.assertEqual(answers["model"], "gemini-4-hydrogen")
+        self.assertEqual(answers["model"], "gemini-helium")
         self.assertEqual(answers["thinking_level"], "LOW")
         self.assertEqual(answers["prompt"], "")
 
@@ -266,17 +270,62 @@ class ValidateTest(unittest.TestCase):
     def test_model_must_come_from_the_catalog(self):
         answers = example_answers()
         answers["model"] = "some-other-model"
-        self.assert_error(answers, "Choose a Gemini 4 model")
+        self.assert_error(answers, "Choose a Gemini model")
 
     def test_the_thinking_level_must_suit_the_model(self):
         answers = example_answers("classify")
-        answers.update(model="gemini-4-hydrogen", thinking_level="XHIGH")
-        answers_mod.normalize(answers)
-        self.assertEqual(answers_mod.validate(answers), [])
-        answers.update(model="gemini-4-neon")
+        for level in ("MINIMAL", "XHIGH"):
+            answers.update(model="gemini-helium", thinking_level=level)
+            answers_mod.normalize(answers)
+            self.assertEqual(answers_mod.validate(answers), [], level)
+        answers.update(model="gemini-4-neon", thinking_level="XHIGH")
         self.assert_error(answers, "does not support the thinking level XHIGH")
         answers.update(thinking_level="MINIMAL")
+        self.assert_error(answers, "does not support the thinking level MINIMAL")
+        answers.update(thinking_level="BOGUS")
         self.assert_error(answers, "Choose a thinking level")
+
+    def test_gemini_helium_location_restrictions(self):
+        answers = example_answers("classify", gemini_location="eu")
+        self.assert_error(answers, "not available in the eu location")
+        answers = example_answers("classify", gemini_location="us")
+        self.assertEqual(answers_mod.validate(answers), [])
+        answers = example_answers("classify", gemini_auth="api_key", gemini_location="eu")
+        answers_mod.normalize(answers)  # API key mode forces global endpoint.
+        self.assertEqual(answers_mod.validate(answers), [])
+
+    def test_decisions_api_validation_rules(self):
+        answers = example_answers(name="classification.us-tax-decisions.json")
+        self.assertEqual(answers_mod.validate(answers), [])
+        # Defaults to thinking_level="default" when omitted.
+        stripped = example_answers("classify")
+        stripped["model"] = "gemini-decision-2"
+        stripped["thinking_level"] = ""
+        answers_mod.normalize(stripped)
+        self.assertEqual(stripped["thinking_level"], "default")
+        self.assertEqual(answers_mod.validate(stripped), [])
+
+        # Classification only.
+        extract_dec = example_answers("extract")
+        extract_dec["model"] = "gemini-decision-2"
+        extract_dec["thinking_level"] = "default"
+        self.assert_error(extract_dec, "only available for classification")
+
+        # No thinking levels.
+        answers["thinking_level"] = "LOW"
+        self.assert_error(answers, "does not support thinking levels")
+
+        # ADC only (no API key).
+        answers = example_answers(name="classification.us-tax-decisions.json", gemini_auth="api_key")
+        self.assert_error(answers, "requires Application Default Credentials")
+
+        # Max 254 custom labels (+ Unknown = 255).
+        answers = example_answers(name="classification.us-tax-decisions.json")
+        answers["labels"]["items"] = [
+            {"name": f"Label{i}", "description": f"Category {i}."}
+            for i in range(catalog.DECISIONS_MAX_LABELS + 1)
+        ]
+        self.assert_error(answers, "at most 254 custom labels")
 
     def test_first_incomplete_step(self):
         answers = answers_mod.default_answers()

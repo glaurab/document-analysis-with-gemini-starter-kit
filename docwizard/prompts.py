@@ -3,7 +3,7 @@
 These templates preserve the structure that proved reliable in the source
 examples (role, task, explicit rules, strict output format). They serve two
 purposes:
-1. Reference examples passed to Gemini 4 Neon when consolidating the user's
+1. Reference examples passed to Gemini Neon when consolidating the user's
    natural-language answers from Step 2.
 2. Offline fallback when Application Default Credentials are unavailable.
 """
@@ -24,7 +24,10 @@ def build_prompt(answers: Dict[str, Any]) -> str:
     if task == "extract":
         return build_extraction_prompt(answers["extraction"], languages, documents)
     if task == "classify":
-        return build_classification_prompt(answers["labels"], languages, documents)
+        return build_classification_prompt(
+            answers["labels"], languages, documents,
+            api=catalog.model_api(answers.get("model", "")),
+        )
     if task == "split":
         return build_splitting_prompt(answers["labels"], languages, documents)
     raise KeyError(task)
@@ -203,8 +206,23 @@ def _written_in(languages: List[str]) -> str:
 
 
 def build_classification_prompt(labels: Dict[str, Any], languages: List[str],
-                                documents: Optional[Dict[str, Any]] = None) -> str:
+                                documents: Optional[Dict[str, Any]] = None,
+                                api: str = catalog.API_GENERATE_CONTENT) -> str:
     domain = labels.get("domain") or (documents or {}).get("context") or "document classification"
+    if api == catalog.API_DECISIONS:
+        blocks = [
+            "Classify the provided %s document into exactly one category. %s"
+            % (domain, _written_in(languages)),
+        ]
+        if documents and documents.get("notes"):
+            blocks.append("Additional Rules:\n" + documents["notes"])
+        blocks.append(
+            "Select the single label whose criteria best match the overall document. "
+            "If the document does not clearly match any category, or is blank or illegible, "
+            "choose \"%s\"." % catalog.UNKNOWN_LABEL
+        )
+        return "\n\n".join(blocks)
+
     blocks = [
         "Role: You are a Document AI expert specializing in %s. %s" % (domain, _written_in(languages)),
         "Task: Analyze the provided document and classify it into exactly one of the following "

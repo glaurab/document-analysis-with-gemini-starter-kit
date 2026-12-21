@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import secrets
 import threading
 import webbrowser
@@ -23,7 +24,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 from . import answers as answers_mod
-from . import forms, gcloud, generator, pages, synthesizer
+from . import catalog, forms, gcloud, generator, pages, synthesizer
 from .plan import BUILD_SERVICE_ACCOUNT, PROJECT_NUMBER, Stage, build_plan
 from .runner import Runner
 
@@ -59,10 +60,15 @@ class Session:
         self.synthesis_fingerprint: Optional[str] = None
         self.gcloud_found = gcloud.find_gcloud() is not None
         self.account = gcloud.active_account() if self.gcloud_found else None
+        self._project_user_set = bool(
+            answers and str((answers.get("deployment") or {}).get("project_id") or "").strip()
+        )
         if answers is None:
-            answers = answers_mod.default_answers(
-                account=self.account,
-                project=gcloud.default_project() if self.gcloud_found else None)
+            default_proj = (
+                (gcloud.adc_quota_project() or gcloud.default_project())
+                if self.gcloud_found else None
+            )
+            answers = answers_mod.default_answers(account=self.account, project=default_proj)
         self.answers = answers
         self._facts: Dict[str, ProjectFacts] = {}
         self.cond = threading.Condition()
@@ -85,10 +91,18 @@ class Session:
             account=self.account, gcloud_found=self.gcloud_found, has_api_key=bool(self.api_key))
 
     def synthesize(self, force: bool = False) -> None:
-        """Calls Gemini 4 Neon via local ADC when Step 2 changed or regeneration is requested."""
+        """Calls Gemini Neon via local ADC when Step 2 changed or regeneration is requested."""
         fingerprint = answers_mod.documents_fingerprint(self.answers)
         if not force and fingerprint == self.synthesis_fingerprint and self.answers.get("prompt"):
             return
+        if self.gcloud_found and not self._project_user_set:
+            fresh_project = (
+                os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+                or gcloud.adc_quota_project()
+                or gcloud.default_project()
+            )
+            if fresh_project:
+                self.answers.setdefault("deployment", {})["project_id"] = fresh_project
         result = synthesizer.consolidate(self.answers)
         self.synthesis_fingerprint = fingerprint if result.used_gemini else None
         if result.warning:
@@ -400,10 +414,13 @@ def make_handler(session: Session, allowed_hosts: List[str]):
                 if incomplete:
                     return self._redirect("/step/" + incomplete)
             session.reset_plan()  # Any change invalidates the accepted plan.
+            api_switched = False
             if step == "task":
                 previous_task = session.answers.get("task")
+                previous_api = catalog.model_api(session.answers.get("model", ""))
                 forms.apply_task(session.answers, form)
-                if session.answers.get("task") != previous_task:
+                if (session.answers.get("task") != previous_task
+                        or catalog.model_api(session.answers.get("model", "")) != previous_api):
                     session.synthesis_fingerprint = None
                     session.warnings.pop("microservice", None)
             elif step == "documents":
@@ -414,13 +431,21 @@ def make_handler(session: Session, allowed_hosts: List[str]):
                     session.errors[step] = []
                     return self._redirect("/step/documents" + ("#" + anchor if anchor else ""))
             elif step == "microservice":
+                previous_api = catalog.model_api(session.answers.get("model", ""))
                 forms.apply_microservice(session.answers, form)
+                if form.has("synthesis_project") and form.get("synthesis_project").strip():
+                    session._project_user_set = True
                 if action == "regenerate_prompt":
                     session.synthesize(force=True)
                     session.errors[step] = []
                     return self._redirect("/step/microservice#prompt-section")
+                api_switched = (
+                    session.answers.get("task") == "classify"
+                    and catalog.model_api(session.answers.get("model", "")) != previous_api
+                )
             else:
                 key = forms.apply_deployment(session.answers, form)
+                session._project_user_set = True
                 if key:
                     session.api_key = key
 
@@ -435,6 +460,9 @@ def make_handler(session: Session, allowed_hosts: List[str]):
                 session.errors[step].append("Enter the Gemini API key.")
             if session.errors[step]:
                 return self._redirect("/step/%s#errors" % step)
+            if api_switched and session.answers.get("prompt_source") != "edited":
+                session.synthesize(force=True)
+                return self._redirect("/step/microservice#prompt-section")
             if step == "documents":
                 session.synthesize()
             following = order[index + 1] if index + 1 < len(order) else "review"

@@ -1,7 +1,7 @@
-"""Consolidates natural-language Step 2 answers using Gemini 4 Neon via local ADC.
+"""Consolidates natural-language Step 2 answers using Gemini Neon via local ADC.
 
 After the user describes their documents in Step 2 (using guiding options and
-free-form natural language), this module calls Gemini 4 Neon through local
+free-form natural language), this module calls Gemini Neon through local
 Application Default Credentials (ADC) to produce:
   - a tailored, editable prompt inspired by the proven reference templates, and
   - for structured tasks (extract, classify, split), the normalized extraction
@@ -35,7 +35,7 @@ REST_ENDPOINT = (
 
 
 class SynthesisError(RuntimeError):
-    """Raised when the local ADC call to Gemini 4 Neon fails or returns unusable JSON."""
+    """Raised when the local ADC call to Gemini Neon fails or returns unusable JSON."""
 
 
 @dataclass(frozen=True)
@@ -58,14 +58,14 @@ def resolve_project(answers: Dict[str, Any]) -> Optional[str]:
     env_project = os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
     if env_project:
         return env_project
-    return gcloud.default_project() or gcloud.adc_quota_project()
+    return gcloud.adc_quota_project() or gcloud.default_project()
 
 
 # --------------------------------------------------------------------------- #
 # Reference examples and meta-prompts
 # --------------------------------------------------------------------------- #
 
-def reference_example(task: str) -> str:
+def reference_example(task: str, api: str = catalog.API_GENERATE_CONTENT) -> str:
     """Returns a proven reference prompt for the task, inspired by the source examples."""
     if task == "ocr":
         return prompts.build_ocr_prompt(["English", "French"])
@@ -74,15 +74,15 @@ def reference_example(task: str) -> str:
             presets.extraction_preset(presets.DEFAULT_EXTRACTION_PRESET), ["English"])
     if task == "classify":
         return prompts.build_classification_prompt(
-            presets.label_preset(presets.DEFAULT_LABEL_PRESET), ["English"])
+            presets.label_preset(presets.DEFAULT_LABEL_PRESET), ["English"], api=api)
     if task == "split":
         return prompts.build_splitting_prompt(
             presets.label_preset(presets.DEFAULT_LABEL_PRESET), ["English"])
     raise KeyError(task)
 
 
-def meta_schema(task: str) -> Dict[str, Any]:
-    """Structured output schema that Gemini 4 Neon must return for each task."""
+def meta_schema(task: str, api: str = catalog.API_GENERATE_CONTENT) -> Dict[str, Any]:
+    """Structured output schema that Gemini Neon must return for each task."""
     if task == "ocr":
         return {
             "type": "object",
@@ -148,6 +148,41 @@ def meta_schema(task: str) -> Dict[str, Any]:
             "required": ["document_name", "issuer", "fields", "prompt"],
             "propertyOrdering": ["document_name", "issuer", "fields", "prompt"],
         }
+    if task == "classify" and api == catalog.API_DECISIONS:
+        return {
+            "type": "object",
+            "properties": {
+                "domain": {
+                    "type": "string",
+                    "description": "Short phrase describing the document family.",
+                },
+                "items": {
+                    "type": "array",
+                    "description": "Mutually exclusive choice options for the Decisions API (excluding Unknown, which the service adds automatically).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {
+                                "type": "string",
+                                "description": "Identifier starting with a letter (letters, digits, hyphens or underscores, max 40 chars). Never use Unknown.",
+                            },
+                            "description": {
+                                "type": "string",
+                                "description": "Detailed, mutually exclusive Decisions API choice criterion describing the visual and textual cues that identify this document type.",
+                            },
+                        },
+                        "required": ["name", "description"],
+                        "propertyOrdering": ["name", "description"],
+                    },
+                },
+                "prompt": {
+                    "type": "string",
+                    "description": "Concise decision instructions (1 to 3 short sentences) passed as the Decisions API choice question's instructions field (expected languages, multi-page or tie-breaking rules, and fallback to Unknown). Do NOT list categories here or ask for JSON output.",
+                },
+            },
+            "required": ["domain", "items", "prompt"],
+            "propertyOrdering": ["domain", "items", "prompt"],
+        }
     return {
         "type": "object",
         "properties": {
@@ -185,7 +220,7 @@ def meta_schema(task: str) -> Dict[str, Any]:
 
 
 def build_meta_prompt(answers: Dict[str, Any]) -> str:
-    """Instructions sent to Gemini 4 Neon to consolidate the user's Step 2 inputs."""
+    """Instructions sent to Gemini Neon to consolidate the user's Step 2 inputs."""
     task = answers["task"]
     docs = answers.get("documents") or {}
     option_labels = dict(catalog.DOCUMENT_OPTIONS.get(task, ()))
@@ -202,6 +237,7 @@ def build_meta_prompt(answers: Dict[str, Any]) -> str:
         "additional_rules_or_edge_cases": docs.get("notes", ""),
     }
 
+    api = catalog.model_api(answers.get("model", "")) if task == "classify" else catalog.API_GENERATE_CONTENT
     if task == "ocr":
         task_rules = (
             "- Produce a clear, self-contained OCR prompt inspired by the reference example below.\n"
@@ -225,6 +261,22 @@ def build_meta_prompt(answers: Dict[str, Any]) -> str:
             "conditional rules), Fields to Extract (listing EVERY field with its EXACT `name` and rule), "
             "and strict raw JSON / null-when-missing Output instructions."
         )
+    elif task == "classify" and api == catalog.API_DECISIONS:
+        task_rules = (
+            "- Derive a clean list of `items` (document categories) from the user's description.\n"
+            "- Every label `name` MUST match `^[A-Za-z][A-Za-z0-9_-]{0,39}$` and be unique. "
+            "Do NOT include \"Unknown\" in `items` (the microservice adds \"Unknown\" automatically).\n"
+            "- The target microservice calls `client.decisions.create(...)` via the Decisions API "
+            "(gemini-decision-2), which scores a single `choice` question with zero output tokens: "
+            "each item's `description` becomes an option criterion in `criteria`, and `prompt` "
+            "becomes the question's concise `instructions` field.\n"
+            "- Put rich, mutually exclusive visual and textual recognition cues in each item's "
+            "`description` (`criteria`).\n"
+            "- Keep `prompt` (`instructions`) to 1 to 3 concise sentences inspired by the reference "
+            "example below (document domain, expected languages, multi-page or tie-breaking rules, "
+            "and fallback to \"Unknown\"), with NO Role/Persona preamble, NO repeated category list, "
+            "and without asking for JSON output."
+        )
     elif task == "classify":
         task_rules = (
             "- Derive a clean list of `items` (document categories) from the user's description.\n"
@@ -245,21 +297,40 @@ def build_meta_prompt(answers: Dict[str, Any]) -> str:
             "every page, do not skip pages, blank/unrecognizable pages -> \"Unknown\"), and JSON output."
         )
 
+    if task == "classify" and api == catalog.API_DECISIONS:
+        intro = (
+            "You are an expert configuring a Gemini Decisions API classification microservice.\n"
+            "Consolidate the user's natural-language answers into concise `choice` question "
+            "instructions (`prompt`) and rich, mutually exclusive category criteria (`items`). "
+            "Write them in clear English (preserving domain terms or label names the user specified), "
+            "even if the user wrote their brief in another language. Format `prompt` cleanly with "
+            "short paragraphs (\\n\\n).\n\n"
+        )
+        ref_heading = "Reference `instructions` example (keep it concise, like this):"
+    else:
+        intro = (
+            "You are an expert prompt engineer configuring a Gemini document-processing microservice.\n"
+            "Consolidate the user's natural-language answers into a clean, tailored microservice prompt "
+            "(and structured schema definition when required). Write the resulting prompt in clear English "
+            "(preserving domain terms or field/label names the user specified), even if the user wrote "
+            "their brief in another language. Format the prompt with blank lines (\\n\\n) between sections "
+            "and a newline (\\n) before each numbered rule or bullet item — never flatten it into a single "
+            "paragraph.\n\n"
+        )
+        ref_heading = (
+            "Reference prompt example (preserve this level of rigor and structure, adapting it to the "
+            "user's documents):"
+        )
+
     return (
-        "You are an expert prompt engineer configuring a Gemini 4 document-processing microservice.\n"
-        "Consolidate the user's natural-language answers into a clean, tailored microservice prompt "
-        "(and structured schema definition when required). Write the resulting prompt in clear English "
-        "(preserving domain terms or field/label names the user specified), even if the user wrote "
-        "their brief in another language. Format the prompt with blank lines (\\n\\n) between sections "
-        "and a newline (\\n) before each numbered rule or bullet item — never flatten it into a single "
-        "paragraph.\n\n"
-        "Requirements for this task:\n"
+        intro
+        + "Requirements for this task:\n"
         "%s\n\n"
-        "Reference prompt example (preserve this level of rigor and structure, adapting it to the "
-        "user's documents):\n"
+        "%s\n"
         "---\n%s\n---\n\n"
         "User answers from Step 2:\n%s\n"
-        % (task_rules, reference_example(task), json.dumps(user_brief, indent=2, ensure_ascii=False))
+        % (task_rules, ref_heading, reference_example(task, api=api),
+           json.dumps(user_brief, indent=2, ensure_ascii=False))
     )
 
 
@@ -282,7 +353,7 @@ def _call_with_sdk(meta_prompt: str, response_schema: Dict[str, Any], project_id
         ),
     )
     if not response.text:
-        raise SynthesisError("Gemini 4 Neon returned an empty response.")
+        raise SynthesisError("Gemini Neon returned an empty response.")
     return response.text
 
 
@@ -330,21 +401,29 @@ def _call_with_rest(meta_prompt: str, response_schema: Dict[str, Any], project_i
         with urllib.request.urlopen(request, timeout=60) as response:
             body = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")[:300]
-        raise SynthesisError("Gemini 4 Neon returned HTTP %d: %s" % (error.code, detail)) from error
+        raw_detail = error.read().decode("utf-8", "replace")
+        detail = raw_detail[:400]
+        try:
+            err_json = json.loads(raw_detail)
+            msg = (err_json.get("error") or {}).get("message")
+            if isinstance(msg, str) and msg.strip():
+                detail = msg.strip()[:400]
+        except ValueError:
+            pass
+        raise SynthesisError("Gemini Neon returned HTTP %d: %s" % (error.code, detail)) from error
     except (urllib.error.URLError, TimeoutError, OSError) as error:
-        raise SynthesisError("Could not reach Gemini 4 Neon: %s" % error) from error
+        raise SynthesisError("Could not reach Gemini Neon: %s" % error) from error
 
     candidates = body.get("candidates") or []
     parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
     text = "".join(str(part.get("text") or "") for part in parts if not part.get("thought"))
     if not text.strip():
-        raise SynthesisError("Gemini 4 Neon returned an empty response.")
+        raise SynthesisError("Gemini Neon returned an empty response.")
     return text
 
 
 def call_gemini_neon(meta_prompt: str, response_schema: Dict[str, Any], project_id: str) -> str:
-    """Calls Gemini 4 Neon via local ADC using google-genai when installed, else stdlib REST."""
+    """Calls Gemini Neon via local ADC using google-genai when installed, else stdlib REST."""
     try:
         import google.genai  # noqa: F401
     except ImportError:
@@ -452,41 +531,43 @@ def consolidate(
 ) -> SynthesisResult:
     """Consolidates Step 2 answers into a tailored prompt (and schema fields/labels).
 
-    Updates `answers` in place. When ADC or Gemini 4 Neon is unavailable, falls
+    Updates `answers` in place. When ADC or Gemini Neon is unavailable, falls
     back cleanly to the deterministic template builder and returns a warning.
     """
     task = answers["task"]
+    api = catalog.model_api(answers.get("model", "")) if task == "classify" else catalog.API_GENERATE_CONTENT
     project = project_id or resolve_project(answers)
     call_fn = caller or call_gemini_neon
 
     if not project:
         return _fallback_result(
             answers,
-            "No Google Cloud project was found for local ADC synthesis.",
-            "Set one with `gcloud config set project PROJECT_ID` (or export "
-            "GOOGLE_CLOUD_PROJECT) and run `gcloud auth application-default login`, "
-            "then regenerate with Gemini 4 Neon.",
+            "No Google Cloud project was found for local ADC synthesis (gcloud may not be "
+            "authenticated or configured yet).",
+            "Run `gcloud auth login`, `gcloud auth application-default login`, and "
+            "`gcloud config set project PROJECT_ID` (or enter a Project ID below), then click "
+            "Regenerate with Gemini Neon.",
         )
 
     try:
-        raw_text = call_fn(build_meta_prompt(answers), meta_schema(task), project)
+        raw_text = call_fn(build_meta_prompt(answers), meta_schema(task, api=api), project)
         data = json.loads(raw_text)
         if not isinstance(data, dict):
-            raise SynthesisError("Expected a JSON object from Gemini 4 Neon.")
+            raise SynthesisError("Expected a JSON object from Gemini Neon.")
         prompt = answers_mod.normalize_prompt(data.get("prompt"))
         if not prompt:
-            raise SynthesisError("Gemini 4 Neon returned an empty prompt.")
+            raise SynthesisError("Gemini Neon returned an empty prompt.")
 
         docs = answers.get("documents") or {}
         if task == "extract":
             extraction = _sanitize_extraction(data, docs.get("context", ""))
             if not extraction["fields"]:
-                raise SynthesisError("Gemini 4 Neon returned no valid extraction fields.")
+                raise SynthesisError("Gemini Neon returned no valid extraction fields.")
             answers["extraction"] = extraction
         elif task in catalog.LABEL_TASKS:
             labels = _sanitize_labels(data, docs.get("context", ""))
             if not labels["items"]:
-                raise SynthesisError("Gemini 4 Neon returned no valid document labels.")
+                raise SynthesisError("Gemini Neon returned no valid document labels.")
             answers["labels"] = labels
 
         answers["prompt"] = prompt
@@ -496,6 +577,9 @@ def consolidate(
     except Exception as error:
         return _fallback_result(
             answers,
-            "Could not consolidate with Gemini 4 Neon via ADC (%s)." % error,
-            "Run `gcloud auth application-default login` and click Regenerate with Gemini 4 Neon.",
+            "Could not consolidate with Gemini Neon via ADC (%s)." % error,
+            "Tried project \"%s\". Enter a Google Cloud project ID with the Vertex AI / Agent "
+            "Platform API enabled below (or run `gcloud config set project PROJECT_ID` and "
+            "`gcloud auth application-default login`), then click Regenerate with Gemini Neon."
+            % project,
         )

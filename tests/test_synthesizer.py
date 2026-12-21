@@ -1,4 +1,4 @@
-"""Prompt and schema consolidation with Gemini 4 Neon via local ADC (offline tests)."""
+"""Prompt and schema consolidation with Gemini Neon via local ADC (offline tests)."""
 
 import io
 import json
@@ -24,6 +24,37 @@ class SynthesizerTest(unittest.TestCase):
             self.assertIn("Keep original codes.", meta)
             self.assertIn('"right_to_left_languages_present": true', meta)
             self.assertIn("Reference prompt example", meta)
+
+    def test_meta_prompt_for_decisions_api_omits_json_formatting_instructions(self):
+        answers = answers_mod.default_answers(project="demo-project")
+        answers_mod.set_task(answers, "classify", classify_api="decisions")
+        self.assertEqual(answers["model"], "gemini-decision-2")
+        self.assertEqual(answers["thinking_level"], "default")
+        answers["documents"]["description"] = "Invoices and receipts."
+        meta = synthesizer.build_meta_prompt(answers)
+        self.assertIn("Decisions API (gemini-decision-2)", meta)
+        self.assertIn("without asking for JSON output", meta)
+        self.assertIn("criteria", meta)
+
+        schema = synthesizer.meta_schema("classify", api="decisions")
+        self.assertIn("1 to 3 short sentences", schema["properties"]["prompt"]["description"])
+        self.assertIn("Do NOT list categories here or ask for JSON output",
+                      schema["properties"]["prompt"]["description"])
+
+        captured = {}
+
+        def fake_call(meta_prompt, response_schema, project):
+            captured["schema"] = response_schema
+            return json.dumps({
+                "domain": "Accounting",
+                "items": [{"name": "Invoice", "description": "Shows Invoice # and total due."}],
+                "prompt": "Classify into the matching category or Unknown.",
+            })
+
+        result = synthesizer.consolidate(answers, caller=fake_call)
+        self.assertTrue(result.used_gemini)
+        self.assertIn("Decisions API choice criterion",
+                      captured["schema"]["properties"]["items"]["items"]["properties"]["description"]["description"])
 
     def test_consolidate_ocr_sets_gemini_prompt(self):
         answers = answers_mod.default_answers(project="demo-project")
@@ -189,6 +220,34 @@ class SynthesizerTest(unittest.TestCase):
                       captured["url"])
         self.assertEqual(captured["auth"], "Bearer tok-123")
         self.assertEqual(captured["user_project"], "demo-project")
+
+    def test_resolve_project_prefers_adc_quota_project_over_gcloud_default(self):
+        answers = example_answers("ocr", project_id="your-project-id")
+        with mock.patch.object(synthesizer.gcloud, "adc_quota_project", return_value="quota-project"), \
+                mock.patch.object(synthesizer.gcloud, "default_project", return_value="other-project"), \
+                mock.patch.dict(synthesizer.os.environ, {}, clear=True):
+            self.assertEqual(synthesizer.resolve_project(answers), "quota-project")
+
+    def test_http_error_extracts_clean_message_and_consolidate_names_project(self):
+        schema = synthesizer.meta_schema("ocr")
+        err_body = json.dumps({
+            "error": {"code": 403, "message": "Agent Platform API is disabled in other-project."}
+        }).encode("utf-8")
+        http_err = synthesizer.urllib.error.HTTPError(
+            "https://example.com", 403, "Forbidden", {}, io.BytesIO(err_body),
+        )
+        with mock.patch.object(synthesizer.gcloud, "adc_access_token", return_value=("tok", "")), \
+                mock.patch.object(synthesizer.urllib.request, "urlopen", side_effect=http_err):
+            with self.assertRaises(synthesizer.SynthesisError) as ctx:
+                synthesizer._call_with_rest("meta", schema, "other-project")
+        self.assertIn("HTTP 403: Agent Platform API is disabled in other-project.", str(ctx.exception))
+
+        answers = example_answers("ocr", project_id="other-project")
+        def fail(*args):
+            raise synthesizer.SynthesisError("HTTP 403: disabled")
+        res = synthesizer.consolidate(answers, caller=fail)
+        self.assertFalse(res.used_gemini)
+        self.assertIn('Tried project "other-project"', res.warning)
 
 
 if __name__ == "__main__":

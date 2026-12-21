@@ -70,7 +70,7 @@
   <rect x="358" y="174" width="282" height="236" rx="12" class="card"/>
   <text x="380" y="200" class="kicker">PART 1</text>
   <text x="380" y="225" class="title">Document analysis</text>
-  <text x="380" y="250" class="body">Gemini 4 Neon (via ADC)</text>
+  <text x="380" y="250" class="body">Gemini Neon (via ADC)</text>
   <text x="380" y="271" class="body">consolidates your answers</text>
   <text x="380" y="292" class="body">into a tailored prompt and</text>
   <text x="380" y="313" class="body">validated response schema.</text>
@@ -150,22 +150,26 @@
   <text x="72" y="982" class="zone-sub">Scales to zero when idle. Documents are never logged.</text>
   <text x="72" y="1004" class="zone-sub">Run the wizard again to deploy another task.</text>
 
-  <!-- Gemini 4 models -->
-  <rect x="690" y="760" width="260" height="226" rx="12" class="card"/>
+  <!-- Gemini models -->
+  <rect x="690" y="760" width="260" height="236" rx="12" class="card"/>
   <text x="714" y="790" class="kicker">THE MODELS</text>
-  <text x="714" y="815" class="title">Gemini 4 models</text>
+  <text x="714" y="815" class="title">Gemini models</text>
   <text x="714" y="838" class="body">on Agent Platform</text>
-  <text x="714" y="859" class="zone-sub">Online &amp; Batch Inference</text>
+  <text x="714" y="859" class="zone-sub">Online, Batch &amp; Decisions API</text>
   <g>
     <rect x="714" y="876" width="102" height="30" rx="15" class="chip"/>
     <text x="765" y="896" text-anchor="middle" class="chip-text">Carbon</text>
     <rect x="824" y="876" width="102" height="30" rx="15" class="chip"/>
     <text x="875" y="896" text-anchor="middle" class="chip-text">Neon</text>
     <rect x="714" y="914" width="102" height="30" rx="15" class="chip"/>
-    <text x="765" y="934" text-anchor="middle" class="chip-text">Hydrogen</text>
+    <text x="765" y="934" text-anchor="middle" class="chip-text">Helium</text>
+    <rect x="824" y="914" width="102" height="30" rx="15" class="chip-alt"/>
+    <text x="875" y="934" text-anchor="middle" class="chip-text">Decision 2</text>
   </g>
-  <text x="690" y="1012" class="zone-sub">Authentication: ADC (online &amp;</text>
-  <text x="690" y="1032" class="zone-sub">batch), or API key (online)</text>
+  <text x="714" y="968" class="zone-sub">Decision 2: classification</text>
+  <text x="714" y="985" class="zone-sub">(Decisions API, online ADC)</text>
+  <text x="690" y="1022" class="zone-sub">Auth: ADC (all &amp; batch),</text>
+  <text x="690" y="1042" class="zone-sub">or API key (online GenContent)</text>
 
   <!-- Service to Gemini and back -->
   <path d="M600 834 H686" class="line" marker-end="url(#arrow)"/>

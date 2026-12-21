@@ -81,6 +81,24 @@ class CliTest(unittest.TestCase):
                          str(self.build.resolve() / "w4-extraction" / "service"))
         self.assertTrue(all(stage["commands"] for stage in plan["stages"]))
 
+    def test_plan_as_json_for_decisions_api(self):
+        decisions_example = str(EXAMPLES / "classification.us-tax-decisions.json")
+        code, out, _ = self.run_cli("plan", "--answers", decisions_example, "--json")
+        self.assertEqual(code, 0)
+        plan = json.loads(out)
+        self.assertEqual(plan["microservice"]["task"], "classify")
+        self.assertEqual(plan["microservice"]["api"], "decisions")
+        self.assertEqual(plan["microservice"]["model"], "gemini-decision-2")
+        self.assertIsNone(plan["microservice"]["response_schema"])
+        self.assertIn("FormW4", plan["microservice"]["decision_criteria"])
+        self.assertIn("Unknown", plan["microservice"]["decision_criteria"])
+        params = json.loads(
+            (Path(plan["source_dir"]) / "parameters.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(params["api"], "decisions")
+        self.assertNotIn("response_schema", params)
+        self.assertIn("decision_criteria", params)
+
     def test_plan_synthesizes_natural_language_answers_file(self):
         nl_file = Path(self.tmp.name) / "nl.json"
         nl_file.write_text(json.dumps({

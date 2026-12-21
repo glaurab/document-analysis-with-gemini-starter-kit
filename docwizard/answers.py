@@ -101,12 +101,13 @@ def apply_preset(answers: Dict[str, Any], task: str, preset_key: str) -> None:
         answers["labels"] = presets.label_preset(preset_key)
 
 
-def set_task(answers: Dict[str, Any], task: str) -> None:
+def set_task(answers: Dict[str, Any], task: str, classify_api: Optional[str] = None) -> None:
     """Selects the task of the microservice.
 
     A new task brings its own model, thinking level, prompt, Step 2 preset and
     suggested service name. A service name typed by the user is kept.
     """
+    previous_api = catalog.model_api(answers.get("model", ""))
     changed = task != answers.get("task")
     if changed:
         answers["task"] = task
@@ -125,6 +126,16 @@ def set_task(answers: Dict[str, Any], task: str) -> None:
     )
     if preset_key and (changed or not has_content):
         apply_preset(answers, task, preset_key)
+    if task == "classify" and classify_api in (catalog.API_GENERATE_CONTENT, catalog.API_DECISIONS):
+        if changed or not answers.get("model") or previous_api != classify_api:
+            answers["prompt"] = ""
+            answers["prompt_source"] = ""
+            if classify_api == catalog.API_DECISIONS:
+                answers["model"] = catalog.DECISIONS_MODEL_ID
+                answers["thinking_level"] = catalog.THINKING_DEFAULT
+            else:
+                answers["model"] = ""
+                answers["thinking_level"] = ""
     normalize(answers)
 
 
@@ -247,7 +258,10 @@ def normalize(answers: Dict[str, Any]) -> Dict[str, Any]:
     level = str(answers.get("thinking_level") or "").strip()
     if task:
         model = model or task.default_model
-        level = level or task.default_thinking_level
+        default_level = (catalog.THINKING_DEFAULT
+                         if catalog.is_decisions_model(model)
+                         else task.default_thinking_level)
+        level = level or default_level
     answers["model"] = model
     answers["thinking_level"] = (catalog.THINKING_DEFAULT
                                  if level.lower() == catalog.THINKING_DEFAULT else level.upper())
@@ -282,8 +296,11 @@ def normalize(answers: Dict[str, Any]) -> Dict[str, Any]:
 
 def documents_fingerprint(answers: Dict[str, Any]) -> str:
     """Stable digest of the Step 1 + Step 2 inputs that drive prompt consolidation."""
+    api = (catalog.model_api(answers.get("model", ""))
+           if answers.get("task") == "classify" else catalog.API_GENERATE_CONTENT)
     payload = {
         "task": answers.get("task", ""),
+        "api": api,
         "languages": answers.get("languages", []),
         "documents": answers.get("documents", {}),
     }
@@ -400,11 +417,23 @@ def _validate_microservice(answers: Dict[str, Any]) -> List[str]:
     if answers["task"] not in catalog.TASK_KEYS:
         return []  # The model and the thinking level come with the task.
     errors = []
+    task_key = answers["task"]
     model = catalog.get_model(answers["model"])
+    allowed_models = catalog.models_for_task(task_key)
     if model is None:
-        errors.append("Choose a Gemini 4 model: %s." % ", ".join(catalog.MODEL_IDS))
+        errors.append("Choose a Gemini model: %s."
+                      % ", ".join(m.model_id for m in allowed_models))
+    elif model.tasks is not None and task_key not in model.tasks:
+        allowed_titles = ", ".join(
+            catalog.get_task(k).title.lower() for k in model.tasks if catalog.get_task(k))
+        errors.append("%s is only available for %s." % (model.name, allowed_titles))
+
     level = answers["thinking_level"]
-    if level != catalog.THINKING_DEFAULT and level not in catalog.THINKING_LEVELS:
+    if model and not model.thinking_levels:
+        if level != catalog.THINKING_DEFAULT:
+            errors.append("%s does not support thinking levels. Leave thinking_level at %s."
+                          % (model.name, catalog.THINKING_DEFAULT))
+    elif level != catalog.THINKING_DEFAULT and level not in catalog.THINKING_LEVELS:
         errors.append("Choose a thinking level: %s, or %s."
                       % (", ".join(catalog.THINKING_LEVELS), catalog.THINKING_DEFAULT))
     elif model and level != catalog.THINKING_DEFAULT and level not in model.thinking_levels:
@@ -412,26 +441,32 @@ def _validate_microservice(answers: Dict[str, Any]) -> List[str]:
                       % (model.name, level, ", ".join(model.thinking_levels)))
 
     # Structured output tasks need a consolidated schema before deployment.
-    if answers["task"] == "extract":
+    if task_key == "extract":
         if not answers["extraction"]["fields"]:
             errors.append("No extraction schema has been built yet. Authenticate ADC "
                           "(`gcloud auth application-default login`) and regenerate with "
-                          "Gemini 4 Neon, or start from a preset in step 2.")
+                          "Gemini Neon, or start from a preset in step 2.")
         else:
             errors.extend(_validate_extraction_structure(answers["extraction"]))
-    elif answers["task"] in catalog.LABEL_TASKS:
+    elif task_key in catalog.LABEL_TASKS:
         if not answers["labels"]["items"]:
             errors.append("No label schema has been built yet. Authenticate ADC "
                           "(`gcloud auth application-default login`) and regenerate with "
-                          "Gemini 4 Neon, or start from a preset in step 2.")
+                          "Gemini Neon, or start from a preset in step 2.")
         else:
             errors.extend(_validate_labels_structure(answers["labels"]))
+            if (model and catalog.is_decisions_model(model.model_id)
+                    and len(answers["labels"]["items"]) > catalog.DECISIONS_MAX_LABELS):
+                errors.append("%s supports at most %d custom labels (%s is added automatically, "
+                              "up to 255 options total)."
+                              % (model.name, catalog.DECISIONS_MAX_LABELS, catalog.UNKNOWN_LABEL))
     return errors
 
 
 def _validate_deployment(answers: Dict[str, Any]) -> List[str]:
     errors = []
     dep = answers["deployment"]
+    model = catalog.get_model(answers.get("model", ""))
     if not _PROJECT_RE.match(dep["project_id"]):
         errors.append("Enter a valid Google Cloud project ID (the ID, not the display name).")
     if not _REGION_RE.match(dep["region"]):
@@ -450,8 +485,15 @@ def _validate_deployment(answers: Dict[str, Any]) -> List[str]:
                               "as group:team@example.com or domain:example.com." % member)
     if dep["gemini_auth"] not in catalog.GEMINI_AUTH_MODES:
         errors.append("Choose how the service authenticates to Gemini: ADC or an API key.")
+    elif model and not model.supports_api_key and dep["gemini_auth"] == "api_key":
+        errors.append("%s requires Application Default Credentials (ADC), not an API key."
+                      % model.name)
     if dep["gemini_location"] not in catalog.GEMINI_LOCATION_KEYS:
         errors.append("Choose where Gemini processes requests: global, us or eu.")
+    elif (model and dep["gemini_auth"] == "adc"
+          and dep["gemini_location"] not in model.locations):
+        errors.append("%s is not available in the %s location. Choose %s."
+                      % (model.name, dep["gemini_location"], ", ".join(model.locations)))
     if not 1 <= dep["max_instances"] <= 100:
         errors.append("Maximum instances must be between 1 and 100.")
     return errors

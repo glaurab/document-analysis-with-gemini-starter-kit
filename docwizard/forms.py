@@ -25,9 +25,13 @@ class Form:
     def getlist(self, name: str) -> list[str]:
         return list(self._data.get(name, []))
 
+    def has(self, name: str) -> bool:
+        return name in self._data
+
 
 def apply_task(answers: Dict[str, Any], form: Form) -> None:
-    answers_mod.set_task(answers, form.get("task"))
+    classify_api = form.get("classify_api") if form.has("classify_api") else None
+    answers_mod.set_task(answers, form.get("task"), classify_api=classify_api)
 
 
 def apply_documents(answers: Dict[str, Any], form: Form) -> None:
@@ -66,15 +70,37 @@ def apply_documents_action(answers: Dict[str, Any], action: str) -> Optional[str
 
 
 def apply_microservice(answers: Dict[str, Any], form: Form) -> None:
-    """Reads Step 3: model, thinking level and prompt."""
+    """Reads Step 3: model, thinking level, optional synthesis project ID, and prompt."""
     previous_prompt = answers.get("prompt") or ""
     previous_source = answers.get("prompt_source") or ""
+    previous_generated = generator.generated_prompt(answers) if answers.get("task") else ""
+    previous_api = catalog.model_api(answers.get("model", ""))
 
-    answers["model"] = form.get("model")
-    answers["thinking_level"] = form.get("thinking_level")
+    if form.has("synthesis_project"):
+        deployment = answers.setdefault("deployment", {})
+        deployment["project_id"] = form.get("synthesis_project").strip()
+
+    model_id = form.get("model")
+    answers["model"] = model_id
+    if catalog.is_decisions_model(model_id):
+        answers["thinking_level"] = catalog.THINKING_DEFAULT
+    else:
+        answers["thinking_level"] = form.get("thinking_level")
     prompt = answers_mod.normalize_prompt(form.get("prompt"))
+    api_switched = (answers.get("task") == "classify"
+                    and catalog.model_api(model_id) != previous_api)
 
-    if not prompt or (previous_source != "gemini" and prompt == generator.generated_prompt(answers)):
+    if api_switched:
+        if not prompt or prompt in (previous_prompt, previous_generated):
+            answers["prompt"] = ""
+            answers["prompt_source"] = ""
+        else:
+            answers["prompt"] = prompt
+            answers["prompt_source"] = "edited"
+    elif not prompt or (
+        previous_source != "gemini"
+        and prompt in (previous_generated, generator.generated_prompt(answers))
+    ):
         answers["prompt"] = ""
         answers["prompt_source"] = ""
     elif previous_source == "gemini" and prompt == previous_prompt:
