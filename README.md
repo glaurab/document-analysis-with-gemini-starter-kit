@@ -6,7 +6,7 @@ The wizard runs only on your machine, in the terminal where you usually run `gcl
 Each run defines and deploys one Cloud Run microservice, dedicated to a single document-processing task, with its own task module, editable prompt, schema or decision criteria, and Gemini model.
 Run the wizard again whenever you want to deploy a microservice for another task.
 
-> **Walkthrough article:** Read the companion deep dive on Medium: [Document Processing with Gemini Starter Kit: Core Concepts and Single-Task Microservices](https://medium.com/@laurabouaziz/9f33e4614d9b).
+> **Walkthrough article:** Read the companion deep dive on Medium: [Document Processing with Gemini Starter Kit: Core Concepts and Single-Task Microservices](https://medium.com/google-cloud/document-processing-with-gemini-starter-kit-core-concepts-and-single-task-microservices-9f33e4614d9b).
 >
 > **AI coding agents:** go to [Headless mode](#headless-mode-for-automation-and-ai-coding-agents). It needs no browser.
 
